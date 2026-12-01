@@ -1,6 +1,7 @@
 import { verifyVirtualPrint } from './finishPrintExecution.js';
 import { buildPrintShuffleBag } from './finishPrintSelection.js';
 import { mergePointsState } from './pointsCounter.js';
+import { refreshPointsFromApi } from './pointsSync.js';
 import { appendRun, readConfig, readRuns, writeConfig } from './storage.js';
 import { sendTelegram } from './telegram.js';
 import { finishPrintProfileForPending, normalizeFinishPrintProfiles } from './finishPrintProfiles.js';
@@ -33,13 +34,17 @@ export async function recoverStalePendingFinishPrint(now = new Date()) {
   const pending = config.tasks.finishPrint.pendingVerification;
   if (!isCompletedPendingFromPreviousDay(pending, now)) return { status: 'unchanged' };
 
-  return finalizeCompletedWithoutVerifiedReward(config, pending, {
-    printRecord: pending.printRecord,
-    rewardVerification: {
-      status: 'unverified',
-      before: pending.rewardBefore
-    }
-  });
+  try {
+    return await finalizeCompletedWithoutVerifiedReward(config, pending, {
+      printRecord: pending.printRecord,
+      rewardVerification: {
+        status: 'unverified',
+        before: pending.rewardBefore
+      }
+    });
+  } finally {
+    await refreshPointsFromApi({ reason: 'finishPrint:recovery' });
+  }
 }
 
 export async function checkPendingFinishPrint() {
@@ -66,6 +71,7 @@ export async function checkPendingFinishPrint() {
   }
 
   checking = true;
+  let refreshPoints = false;
   try {
     const result = await verifyVirtualPrint({
       printId: pending.printId,
@@ -73,6 +79,7 @@ export async function checkPendingFinishPrint() {
       rewardBefore: pending.rewardBefore,
       timezone: pending.timezone
     });
+    refreshPoints = Boolean(result.printRecord?.completed || result.printRecord?.failed);
     const freshConfig = await readConfig();
     const current = freshConfig.tasks.finishPrint.pendingVerification;
     if (current?.printId !== pending.printId) return { status: 'replaced' };
@@ -86,14 +93,14 @@ export async function checkPendingFinishPrint() {
     }
 
     if (result.status === 'failed') {
-      return finalizeFailedPrint(freshConfig, current, result);
+      return await finalizeFailedPrint(freshConfig, current, result);
     }
 
     if (result.status === 'unverified') {
       const attempts = Math.max(0, Number(current.verificationAttempts) || 0) + 1;
       if (shouldStopRewardVerification(result.printRecord, attempts)) {
         current.verificationAttempts = attempts;
-        return finalizeCompletedWithoutVerifiedReward(freshConfig, current, result);
+        return await finalizeCompletedWithoutVerifiedReward(freshConfig, current, result);
       }
       scheduleVerificationRetry(current, result.printRecord, attempts);
       await writeConfig(freshConfig);
@@ -116,7 +123,7 @@ export async function checkPendingFinishPrint() {
       const attempts = Math.max(0, Number(current.verificationAttempts) || 0) + 1;
       if (shouldStopRewardVerification(result.printRecord, attempts)) {
         current.verificationAttempts = attempts;
-        return finalizeCompletedWithoutVerifiedReward(freshConfig, current, {
+        return await finalizeCompletedWithoutVerifiedReward(freshConfig, current, {
           ...result,
           rewardVerification: {
             ...result.rewardVerification,
@@ -170,6 +177,7 @@ export async function checkPendingFinishPrint() {
     }
     return result;
   } catch (error) {
+    refreshPoints = true;
     const freshConfig = await readConfig();
     const current = freshConfig.tasks.finishPrint.pendingVerification;
     if (error.code === 'LOGIN_REQUIRED') {
@@ -195,7 +203,7 @@ export async function checkPendingFinishPrint() {
     if (current?.printId === pending.printId) {
       if (error.code === 'FINISH_PRINT_RECORD_NOT_FOUND') {
         if (current.printRecord?.completed) {
-          return finalizeCompletedWithoutVerifiedReward(freshConfig, current, {
+          return await finalizeCompletedWithoutVerifiedReward(freshConfig, current, {
             printRecord: current.printRecord,
             rewardVerification: { status: 'unverified', before: current.rewardBefore }
           });
@@ -246,7 +254,11 @@ export async function checkPendingFinishPrint() {
     }
     return { status: 'retry', error: error.code || error.message || String(error) };
   } finally {
-    checking = false;
+    try {
+      if (refreshPoints) await refreshPointsFromApi({ reason: 'finishPrint:verification' });
+    } finally {
+      checking = false;
+    }
   }
 }
 

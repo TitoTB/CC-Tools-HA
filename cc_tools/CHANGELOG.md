@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.51
+
+- Actualiza por API el saldo y los movimientos recientes de puntos al iniciar y terminar cada tarea, también cuando falla, se omite o termina con una excepción. Incluye los canjes programados y la finalización real de las impresiones.
+- El contador diario de impresiones acreditadas usa las recompensas «Finish a Print» del historial de Creality Cloud. La interfaz y Home Assistant reflejan ese dato aunque haya fallado el seguimiento local de una impresión.
+- Conserva los identificadores de los movimientos para evitar duplicados y distinguir recompensas recibidas en el mismo segundo. Respeta la fecha y la zona horaria configuradas.
+- Las consultas automáticas de puntos tienen un tiempo máximo de espera, conservan los últimos datos si no hay respuesta y no abren el navegador como respaldo. Si todavía no hay un historial API del día, el contador utiliza los registros locales disponibles.
+- Añade pruebas de sincronización, recompensas, deduplicación y coherencia con Home Assistant. Batería completa: 403 pruebas superadas.
+
 ## 1.0.50
 
 - Corrige el descubrimiento de diseños al seleccionar categorías como «Impresoras 3D»: obtiene la jerarquía del catálogo por API y filtra por identificadores de categoría y descendientes, sin comparar el nombre de una subcategoría con el de su categoría principal.

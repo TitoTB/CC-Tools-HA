@@ -6,6 +6,7 @@ import { sendTelegram } from './telegram.js';
 import { generateDownloadPlan, isDue, scheduleNextRun, scheduleNextRunInCurrentWindow } from './timeWindow.js';
 import { diagnoseTaskError, normalizeCaughtError } from './crealityDiagnostics.js';
 import { mergePointsState, pointsSummaryFromResult } from './pointsCounter.js';
+import { POINTS_SYNC_TIMEOUT_MS, refreshPointsFromApi } from './pointsSync.js';
 import { applyStartedVirtualPrint, manualVirtualPrintConfig, startVirtualPrint } from './finishPrintTask.js';
 import { isFinishPrintStartRun } from './finishPrintSelection.js';
 import { finishPrintSlotMinutes } from './finishPrintSchedule.js';
@@ -77,11 +78,12 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
   }
 
   const timeoutMs = taskExecutionTimeoutMs();
-  const runToken = beginSchedulerRun(taskId, source, timeoutMs, new Date(startedAt));
+  const runToken = beginSchedulerRun(taskId, source, timeoutMs + 2 * POINTS_SYNC_TIMEOUT_MS, new Date(startedAt));
   cancellationRequest = null;
   console.log(`[scheduler] Inicio: ${taskDisplayName(taskId)} · ${source} · límite ${Math.round(timeoutMs / 1000)} s`);
 
   try {
+    await refreshPointsFromApi({ reason: `${taskId}:start` });
     const config = await readConfig();
     const taskConfig = config.tasks[taskId];
     if (taskId === 'finishPrint' && options.finishPrintProfileId) {
@@ -292,9 +294,13 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
     await notifyTaskResult(freshConfig, taskId, 'error', failedResult, healthEvent);
     throw error;
   } finally {
-    const elapsedSeconds = Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000));
-    console.log(`[scheduler] Fin: ${taskDisplayName(taskId)} · ${source} · ${elapsedSeconds} s`);
-    releaseSchedulerRun(runToken);
+    try {
+      await refreshPointsFromApi({ reason: `${taskId}:finish` });
+    } finally {
+      const elapsedSeconds = Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000));
+      console.log(`[scheduler] Fin: ${taskDisplayName(taskId)} · ${source} · ${elapsedSeconds} s`);
+      releaseSchedulerRun(runToken);
+    }
   }
 }
 
@@ -551,10 +557,11 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
 
   const startedAt = now.toISOString();
   const timeoutMs = taskExecutionTimeoutMs();
-  const runToken = beginSchedulerRun('shopRedemption', 'schedule-maintenance', timeoutMs, now);
+  const runToken = beginSchedulerRun('shopRedemption', 'schedule-maintenance', timeoutMs + 2 * POINTS_SYNC_TIMEOUT_MS, now);
   const previousStatus = goal.lastStatus;
   const previousMessage = goal.lastMessage;
   try {
+    await refreshPointsFromApi({ reason: 'shopRedemption:start' });
     goal.lastAttemptAt = startedAt;
     goal.enabled = false;
     goal.lastStatus = 'submitting';
@@ -688,7 +695,11 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
     }
     return true;
   } finally {
-    releaseSchedulerRun(runToken);
+    try {
+      await refreshPointsFromApi({ reason: 'shopRedemption:finish' });
+    } finally {
+      releaseSchedulerRun(runToken);
+    }
   }
 }
 
