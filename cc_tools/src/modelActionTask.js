@@ -18,8 +18,21 @@ import {
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { collectCatalogCandidates } from './modelDownloadTask.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
+import { apiPost } from './apiSession.js';
+import { runCollectionWithSession } from './apiCollection.js';
+import { selectApiLikeCandidate } from './apiLikeSelection.js';
+import { findIncentiveTaskRecord, progressFromIncentiveTaskRecord } from './incentiveTasks.js';
 
 const ACTIONS = {
+  add_to_collection: {
+    taskId: 'modelCollections',
+    label: 'Añadir a la colección',
+    completedField: 'collectionCompleted',
+    actionStateField: 'collectionActionState',
+    incentiveTitle: 'Collection Models',
+    telegramSuccess: '🔖 CC Tools: Diseño añadido a la colección',
+    telegramError: '❌ CC Tools: No se pudo añadir a la colección'
+  },
   like_model: {
     taskId: 'modelLikes',
     label: 'Dar me gusta',
@@ -46,9 +59,19 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
     Math.random
   );
 
+  if (actionKey === 'add_to_collection') {
+    return runCollectionWithSession(candidates.filter((design) => design.indexedOnly !== true), options.ownUserId, {
+      markAction: updateDesignAction,
+      bootstrap: (callback) => withAutomationBrowser({}, callback)
+    });
+  }
+  const apiTrace = { fallbackReason: 'API_NO_VERIFIABLE_CANDIDATE' };
+  const apiResult = await tryApiLike(candidates, actionKey, action.incentiveTitle, options.ownUserId, apiTrace);
+  if (apiResult) return apiResult;
+
   const failures = [];
   const acted = [];
-  const alreadyApplied = [];
+  const alreadyApplied = [...(apiTrace.alreadyApplied || [])];
   const screenshots = [];
 
   return withAutomationBrowser({}, async (context) => {
@@ -280,8 +303,65 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
     } finally {
       observer.stop();
     }
+  }).then((result) => ({ ...result, details: { ...result.details, execution: { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiTrace.fallbackReason } } })).catch((error) => {
+    error.execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiTrace.fallbackReason };
+    throw error;
   });
 }
+
+async function tryApiLike(candidates, actionKey, title, ownUserId, trace) {
+  if (!candidates.length || !ownUserId) { trace.fallbackReason = 'API_CANDIDATES_OR_USER_MISSING'; return null; }
+  const beforeResponse = await apiPost('/api/cxy/v2/task/taskResponse', { page: 1, pageSize: 100, rewardType: 1 });
+  if (!beforeResponse.ok) { trace.fallbackReason = `API_PROGRESS_${beforeResponse.reason}`; return null; }
+  const match = findIncentiveTaskRecord(beforeResponse.result, title);
+  const before = progressFromIncentiveTaskRecord(match?.record, title);
+  if (!before) { trace.fallbackReason = 'API_TASK_NOT_RECOGNIZED'; return null; }
+  if (before.completed) return { success: true, skipped: true, message: 'La recompensa diaria de me gusta ya estaba completada.', screenshots: [], details: { execution: { channel: 'api', label: 'API', fallbackUsed: false }, rewardVerification: { status: 'already_completed', before, after: before } } };
+  const recommendations = await apiPost('/api/cxy/v3/model/recommendv4', { limit: 100, isFree: true });
+  const models = recommendations.ok && Array.isArray(recommendations.result?.list) ? recommendations.result.list.map((item) => item.model || item) : [];
+  let selected = selectApiLikeCandidate(candidates, models, ownUserId);
+  for (let page = 1; !selected && page <= 10; page += 1) {
+    const used = await apiPost('/api/cxy/v3/model/listUsed', { page, pageSize: 100, keyword: '' });
+    if (!used.ok || !Array.isArray(used.result?.list)) break;
+    models.push(...used.result.list.map((item) => item.model || item));
+    selected = selectApiLikeCandidate(candidates, models, ownUserId);
+    if (used.result.list.length < 100) break;
+  }
+  const alreadyApplied = [];
+  const likedModels = models.filter((item) => item.isLike === true).map((item) => ({ ...item, isLike: false }));
+  for (const candidate of [...candidates]) {
+    if (!selectApiLikeCandidate([candidate], likedModels, ownUserId)) continue;
+    const updated = await updateDesignAction(candidate.id, actionKey, 'already_applied');
+    alreadyApplied.push({ ...(updated || candidate), previousAction: 'like' });
+    candidates.splice(candidates.indexOf(candidate), 1);
+  }
+  if (!selected && alreadyApplied.length && !candidates.length) return { success: true, skipped: true, message: 'Los diseños pendientes ya tenían me gusta; se registraron y omitieron.', screenshots: [], details: { execution: { channel: 'api', label: 'API', fallbackUsed: false }, alreadyApplied, failures: [] } };
+  trace.alreadyApplied = alreadyApplied;
+  if (!selected) return null;
+  const { candidate, model } = selected;
+
+  const sent = await apiPost('/api/cxy/v3/model/modelGroupLike', { id: String(model.id), action: true, version: 1 });
+  if (!sent.ok) {
+    if (sent.reason === 'NETWORK_ERROR') {
+      await updateDesignAction(candidate.id, actionKey, 'ambiguous', { status: 'unverified', before });
+      return { success: false, message: 'No se pudo confirmar si se aplicó el me gusta. No se repetirá automáticamente.', screenshots: [], details: { execution: { channel: 'api', label: 'API', fallbackUsed: false }, rewardVerification: { status: 'unverified', before }, failures: [{ title: candidate.title, url: candidate.url, error: 'Resultado de la acción no confirmado.' }] } };
+    }
+    return { success: false, message: 'Creality Cloud rechazó el me gusta por API.', screenshots: [], details: { execution: { channel: 'api', label: 'API', fallbackUsed: false }, failures: [{ title: candidate.title, url: candidate.url, error: `Código API: ${sent.code ?? sent.reason}` }] } };
+  }
+  let after = null;
+  for (const delay of [0, 3000, 5000]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const response = await apiPost('/api/cxy/v2/task/taskResponse', { page: 1, pageSize: 100, rewardType: 1 });
+    const record = response.ok ? findIncentiveTaskRecord(response.result, title) : null;
+    after = progressFromIncentiveTaskRecord(record?.record, title);
+    if (after && after.done > before.done) break;
+  }
+  const rewardVerification = compareIncentiveProgress(before, after);
+  const outcome = rewardVerification.status === 'credited' ? 'credited' : rewardVerification.status === 'not_credited' ? 'applied_uncredited' : 'ambiguous';
+  const updated = await updateDesignAction(candidate.id, actionKey, outcome, rewardVerification);
+  return { success: rewardVerification.status === 'credited', message: rewardVerification.status === 'credited' ? 'Me gusta aplicado. Punto acreditado.' : 'Me gusta aplicado; no se ha confirmado la recompensa.', screenshots: [], details: { execution: { channel: 'api', label: 'API', fallbackUsed: false }, acted: [{ ...(updated || candidate), rewardVerification }], alreadyApplied, failures: [], rewardVerification } };
+}
+
 
 export function actionInfo(actionKey) {
   return ACTIONS[actionKey] || null;

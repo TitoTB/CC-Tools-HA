@@ -5,6 +5,7 @@ CC Tools es una herramienta diseñada, en conjunto con [esta integración](https
 - Realizar o programar tareas que te otorgan puntos.
 - Crear una programación de impresiones para tu granja de impresión 3D.
 - Apoyar a tus diseñadores favoritos con comentarios, likes e impulsos.
+- Guardar diseños descargados en tu colección de Creality Cloud, manualmente o con una programación.
 - Acceder fácilmente a los apartados más importantes de Creality Cloud.
 - Hacer un seguimiento de los diseños con los que interactúas.
 - Hacer un seguimiento de los puntos que has conseguido.
@@ -13,6 +14,10 @@ CC Tools es una herramienta diseñada, en conjunto con [esta integración](https
 - Exponer ciertas entidades en Home Assistant, para usarlas en tus notificaciones, paneles y automatizaciones.
 
 ## Instalación
+
+Desde **1.0.49**, CC Tools intenta primero las llamadas directas a la API de Creality Cloud. Mantiene el navegador como respaldo y para el primer inicio de sesión o verificaciones que requieran intervención. Cada ejecución muestra el canal utilizado, si se realizó la acción y si se confirmó su recompensa.
+
+Las instalaciones existentes se actualizan desde la misma ficha del complemento, conservando configuración, sesión e historial. Para recuperar la sesión por API tras un reinicio, activa **Ajustes > Sesión > Creality Cloud > Inicio de sesión automático** y abre y cierra una vez el navegador remoto con la cuenta recordada. Si la cuenta recordada ha caducado o requiere verificación, se conserva el acceso por navegador.
 
 1. Abre Home Assistant y entra en **Configuración > Aplicaciones > Tienda de aplicaciones**.
 2. Abre el menú de los tres puntos de la esquina superior derecha y selecciona **Repositorios**.

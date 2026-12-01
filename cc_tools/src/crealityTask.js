@@ -11,7 +11,9 @@ import {
   inspectCrealityPage,
   observeCrealityPage
 } from './crealityDiagnostics.js';
-import { readPointsSummary } from './pointsCounter.js';
+import { readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
+import { apiPost } from './apiSession.js';
+import { runApiLottery } from './apiLottery.js';
 
 const CHECKIN_URL = 'https://www.crealitycloud.com/check-in';
 const CHECKIN_BUTTON_SELECTOR = '.sign-in-action .sign-in-btn';
@@ -33,6 +35,40 @@ export async function closeLoginBrowser() {
 }
 
 export async function runCrealityCheckin(options = {}) {
+  {
+    const before = await apiPost('/api/cxy/v2/task/getLastCheckin');
+    if (before.ok && typeof before.result?.hasDid === 'boolean') {
+      const execution = { channel: 'api', label: 'API', fallbackUsed: false };
+      const attempt = before.result.hasDid ? { ok: true } : await apiPost('/api/cxy/v2/task/checkinV2');
+      const after = before.result.hasDid ? before : await apiPost('/api/cxy/v2/task/getLastCheckin');
+      if (after.ok && after.result?.hasDid === true) {
+        const checkin = { success: true, status: before.result.hasDid ? 'already_done' : 'completed_now' };
+        let raffle = null;
+        const screenshots = [];
+        if (!options.skipRaffle) {
+          const pointsBefore = await readApiPointsSummary({ timezone: options.timezone });
+          raffle = await runApiLottery(6);
+          if (!raffle) {
+            try {
+              raffle = await withAutomationBrowser({}, async (context) => {
+                const page = context.pages()[0] || await context.newPage();
+                return executeRaffle(page, screenshots, { activeChannel: 6, skipApi: true });
+              });
+            } catch { raffle = { success: false, status: 'draw_failed', prizes: [], reason: 'Check-in confirmado; lotería pendiente.' }; }
+            execution.channel = 'mixed'; execution.label = 'API (check-in) + Playwright (lotería)'; execution.fallbackUsed = true;
+          }
+          const pointsAfter = await readApiPointsSummary({ timezone: options.timezone });
+          raffle = reconcileRafflePoints(raffle, pointsBefore, pointsAfter);
+        }
+        const pointsSummary = await readApiPointsSummary({ timezone: options.timezone });
+        return { success: true, message: options.skipRaffle ? manualCheckinMessage(checkin) : buildCheckinRunMessage(checkin, raffle), screenshots, details: { ...checkinDetails(checkin, raffle, pointsSummary), execution } };
+      }
+      return {
+        success: false, message: 'No se pudo confirmar el resultado del check-in por API. Comprueba su estado antes de reintentarlo.', screenshots: [],
+        details: { execution, checkin: { success: false, status: 'unverified', reason: attempt.reason || after.reason || 'Resultado no confirmado' } }
+      };
+    }
+  }
   return withAutomationBrowser({}, async (context) => {
     const screenshots = [];
     const page = context.pages()[0] || await context.newPage();
@@ -206,6 +242,8 @@ async function executeCheckin(page, screenshots, observer) {
 
 export async function executeRaffle(page, screenshots = [], options = {}) {
   const activeChannel = Number(options.activeChannel) || 6;
+  const apiLottery = options.skipApi ? null : await runApiLottery(activeChannel);
+  if (apiLottery) return apiLottery;
   const raffleUrl = `https://share.crealitycloud.com/boost-sign-in?activeChannel=${activeChannel}`;
   await page.goto(raffleUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(5000);
@@ -281,7 +319,7 @@ export async function executeRaffle(page, screenshots = [], options = {}) {
       await page.waitForTimeout(2000);
       tickets = Number.parseInt((await counter.innerText()).trim(), 10) || 0;
       if (tickets < previousTickets) {
-        prizes.push('Sin premio');
+        prizes.push('Premio no identificado');
         continue;
       }
       screenshots.push(await takeScreenshot(page, `raffle-error-${attempt}`));
@@ -404,7 +442,7 @@ async function dismissDialog(page, dialog) {
 }
 
 async function findVisibleRaffleDialog(page) {
-  for (const selector of ['.boost-win_dialog', '.el-dialog__wrapper', '[role="dialog"]']) {
+  for (const selector of ['.boost-win_dialog', '.el-dialog__wrapper', '.el-dialog', '[role="dialog"]']) {
     const dialogs = page.locator(selector);
     for (let index = (await dialogs.count()) - 1; index >= 0; index -= 1) {
       const dialog = dialogs.nth(index);
@@ -473,7 +511,14 @@ function manualCheckinMessage(checkin) {
 }
 
 function checkinDetails(checkin, raffle, pointsSummary) {
-  const details = { checkin };
+  const details = {
+    execution: {
+      channel: 'browser',
+      label: 'Navegador (Playwright)',
+      fallbackUsed: false
+    },
+    checkin
+  };
   if (raffle) details.raffle = raffle;
   if (pointsSummary) details.pointsSummary = pointsSummary;
   if (raffle?.diagnostic) {
@@ -528,7 +573,7 @@ function formatRafflePrizes(prizes = []) {
 export function reconcileRafflePoints(raffle, before, after) {
   if (!raffle || !pointsIncreased(before, after)) return raffle;
   const prizes = Array.isArray(raffle.prizes) ? [...raffle.prizes] : [];
-  const ambiguousIndex = prizes.findIndex((prize) => /^Sin premio$/i.test(String(prize || '').trim()));
+  const ambiguousIndex = prizes.findIndex((prize) => /^(?:Sin premio|Premio no identificado)$/i.test(String(prize || '').trim()));
   if (ambiguousIndex < 0) return raffle;
 
   const delta = Number(after.total) - Number(before.total);
@@ -537,7 +582,7 @@ export function reconcileRafflePoints(raffle, before, after) {
 }
 
 function raffleHasAmbiguousPrize(raffle) {
-  return (raffle?.prizes || []).some((prize) => /^Sin premio$/i.test(String(prize || '').trim()));
+  return (raffle?.prizes || []).some((prize) => /^(?:Sin premio|Premio no identificado)$/i.test(String(prize || '').trim()));
 }
 
 function pointsIncreased(before, after) {
@@ -547,6 +592,8 @@ function pointsIncreased(before, after) {
 }
 
 function extractPrize(text) {
+  const storage = text.match(/\b\d+(?:[.,]\d+)?\s*(?:GB|TB|MB)\s*(?:(?:of\s+)?cloud\s*storage|(?:de\s+)?almacenamiento(?:\s+en\s+la\s+nube)?)/i);
+  if (storage) return storage[0].trim();
   const match = text.match(/(?:Congratulations|Felicidades)!\s*(.*?)\s*(?:has|have|is|are|been|added|se\s+ha|se\s+han)/i);
   return match?.[1]?.trim() || text || 'Premio desconocido';
 }

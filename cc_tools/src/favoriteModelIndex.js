@@ -1,4 +1,5 @@
 import { withIsolatedBrowser } from './browserManager.js';
+import { readApiFavorite, scanApiFavorite } from './apiFavorites.js';
 import { canonicalModelUrl, modelKeyFromUrl } from './modelIdentity.js';
 import { normalizeFavoriteProfiles, normalizeFavoriteAvatarUrl } from './favoriteProfiles.js';
 import { readFavoriteProfileFromPage } from './crealityFavoriteProfile.js';
@@ -181,6 +182,11 @@ function latestDiscoveredAt(designs = [], fallback = '') {
 }
 
 export async function scanFavoriteProfile(profile, options = {}) {
+  const apiIdentity = await readApiFavorite({ userId: String(profile.userId) });
+  if (apiIdentity) {
+    const scan = await scanApiFavorite(apiIdentity);
+    if (scan) return scan;
+  }
   return withIsolatedBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     await page.goto(`${profile.profileUrl}/model`, { waitUntil: 'domcontentloaded' });

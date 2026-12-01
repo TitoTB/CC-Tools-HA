@@ -123,7 +123,7 @@ test('elimina las credenciales internas heredadas de la configuración', async (
   assert.equal(Object.hasOwn(stored, 'auth'), false);
 });
 
-test('retira la programación heredada de colecciones', async () => {
+test('conserva la programación de colecciones y completa sus valores API-first', async () => {
   const legacy = await storage.readConfig();
   legacy.tasks.modelCollections = {
     enabled: true,
@@ -137,9 +137,21 @@ test('retira la programación heredada de colecciones', async () => {
 
   const migrated = await storage.readConfig();
 
-  assert.equal(Object.hasOwn(migrated.tasks, 'modelCollections'), false);
-  assert.equal(Object.hasOwn(migrated.telegram, 'notifyOnModelCollection'), false);
-  assert.equal(Object.hasOwn(migrated.telegram, 'notifyOnModelCollectionError'), false);
+  assert.equal(migrated.tasks.modelCollections.enabled, true);
+  assert.equal(migrated.tasks.modelCollections.windowStart, '08:00');
+  assert.equal(migrated.tasks.modelCollections.dailyLimit, 1);
+  assert.equal(migrated.tasks.modelCollections.prioritizeFavorites, true);
+  assert.equal(migrated.telegram.notifyOnModelCollection, true);
+  assert.equal(migrated.telegram.notifyOnModelCollectionError, true);
+});
+
+test('una instalación sin colecciones las incorpora desactivadas', async () => {
+  const config = await storage.readConfig();
+  delete config.tasks.modelCollections;
+  await fs.writeFile(path.join(temporaryDataDir, 'config.json'), JSON.stringify(config));
+  const migrated = await storage.readConfig();
+  assert.equal(migrated.tasks.modelCollections.enabled, false);
+  assert.equal(migrated.tasks.modelCollections.dailyLimit, 1);
 });
 
 test('recupera automáticamente una configuración vacía desde la copia de respaldo', async () => {

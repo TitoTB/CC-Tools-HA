@@ -6,6 +6,9 @@ import { compareIncentiveProgress, readIncentiveProgress, waitForIncentiveProgre
 import { commentImagesDir, markDesignCommentUnavailable, markDesignCommented, readDesigns, readRuns, updateDesignOwnership } from './storage.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
+import { apiPost } from './apiSession.js';
+import { apiProgress, apiRewardAfter } from './apiRewards.js';
+import { uploadCommentImage, assertCommentValidation } from './apiCommentImage.js';
 
 const INCENTIVES = {
   image: { title: 'Image comments', points: 2, label: 'Comentario con imagen' },
@@ -28,12 +31,65 @@ export async function runModelComment(taskConfig = {}, options = {}) {
   const entry = randomItem(candidates);
   let design = null;
   const incentive = INCENTIVES[kind];
+  const apiAlreadyApplied = [];
 
+  if (options.ownUserId) {
+    const before = await apiProgress(incentive.title);
+    if (before && !before.completed) {
+      const ordered = prioritizedCommentCandidates(designs, allDesigns, taskConfig.prioritizeFavorites !== false);
+      for (const candidate of ordered) {
+        if (!candidate.ownerUserId || String(candidate.ownerUserId) === String(options.ownUserId)) continue;
+        const modelId = String(candidate.modelGroupId || '');
+        if (!/^[a-f0-9]{24}$/i.test(modelId)) continue;
+        let checked = 0;
+        let total = Infinity;
+        let existing = null;
+        let valid = true;
+        for (let page = 1; checked < total && page <= 50; page += 1) {
+          const feed = await apiPost('/api/cxy/comment/modelFeedList', { modelGroupId: modelId, page, pageSize: 100, sortBy: 'time' });
+          if (!feed.ok || !Array.isArray(feed.result?.list) || !Number.isFinite(Number(feed.result.count))) { valid = false; break; }
+          total = Number(feed.result.count);
+          existing = findUserCommentInFeed({ result: feed.result }, options.ownUserId);
+          if (existing) break;
+          if (!feed.result.list.length && checked < total) { valid = false; break; }
+          checked += feed.result.list.length;
+        }
+        if (existing) {
+          const updated = await markDesignCommented(candidate.id, { kind: existing.kind, actionState: 'already_applied', completedAt: existing.createdAt });
+          apiAlreadyApplied.push({ ...(updated || candidate), previousAction: 'comment' });
+          const index = designs.findIndex((item) => item.id === candidate.id);
+          if (index >= 0) designs.splice(index, 1);
+          continue;
+        }
+        if (!valid || checked < total) continue;
+        const execution = { channel: 'api', label: 'API', fallbackUsed: false };
+        let pictures = [];
+        try {
+          if (kind === 'image') pictures = [await uploadCommentImage(entry.image, commentImagesDir())];
+          const validation = await apiPost('/api/cxy/v2/green/content', { sourceType: 'comment', contents: [{ dataId: 'modelCommentDesc', content: entry.text }] });
+          assertCommentValidation(validation, 'texto');
+        } catch (error) {
+          return { success: false, message: error.message, screenshots: [], details: { execution, commentKind: kind, failures: [{ title: candidate.title, url: candidate.url, error: error.message }], rewardVerification: { status: 'unverified', before } } };
+        }
+        const sent = await apiPost('/api/cxy/comment/postComment', { item: { targetId: modelId, content: entry.text, atUserIds: [], type: 1, pictures, parentId: '', replyId: '' } });
+        if (!sent.ok) {
+          if (sent.reason === 'NETWORK_ERROR') await markDesignCommented(candidate.id, { kind, actionState: 'ambiguous' });
+          return { success: false, message: 'No se pudo confirmar la publicación por API. No se repetirá mediante el navegador.', screenshots: [], details: { execution, failures: [{ title: candidate.title, url: candidate.url, error: sent.reason }], rewardVerification: { status: 'unverified', before } } };
+        }
+        const updated = await markDesignCommented(candidate.id, { kind });
+        const rewardVerification = await apiRewardAfter(incentive.title, before);
+        const acted = [{ ...(updated || candidate), commentKind: kind, commentText: entry.text, imageAttached: pictures.length > 0, rewardVerification }];
+        return { success: rewardVerification.status === 'credited', message: rewardVerification.status === 'credited' ? 'Comentario publicado. Recompensa acreditada.' : 'Comentario publicado; recompensa no confirmada.', screenshots: [], details: { execution, acted, commented: acted, alreadyApplied: apiAlreadyApplied, failures: [], rewardVerification, commentKind: kind, commentUsage: { id: entry.id, increment: 1 } } };
+      }
+    }
+  }
+
+  if (!designs.length && apiAlreadyApplied.length) return skipped('Los diseños pendientes ya tenían un comentario del usuario; se registraron y omitieron.', null, { alreadyApplied: apiAlreadyApplied, execution: { channel: 'api', label: 'API', fallbackUsed: false } });
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const observer = observeCrealityPage(page, 'comments');
     const screenshots = [];
-    const alreadyApplied = [];
+    const alreadyApplied = [...apiAlreadyApplied];
     try {
       const before = await readIncentiveProgress(page, observer, incentive.title, {
         timezone: taskConfig.timezone,
@@ -180,6 +236,7 @@ export function eligibleCommentDesigns(designs = [], ownUserId = '') {
     && design.downloadVerified === true
     && design.indexedOnly !== true
     && design.commentCompleted !== true
+    && design.commentActionState !== 'ambiguous'
     && design.commentUnavailable !== true
     && !isOwnModel(design, ownUserId));
 }

@@ -24,9 +24,11 @@ import {
 import { cancelRunningTask, startScheduler, runTaskNow, schedulerState } from './scheduler.js';
 import { generateDownloadPlan, scheduleNextRun } from './timeWindow.js';
 import { sendTelegram } from './telegram.js';
+import { readApiBoostAvailability } from './apiBoostAvailability.js';
+import { captureRememberedApiAccount } from './apiSessionRecovery.js';
 import { browserManagerState, shutdownBrowser, withAutomationBrowser } from './browserManager.js';
 import { buildHealthMetrics } from './healthMetrics.js';
-import { mergePointsState, readPointsSummary } from './pointsCounter.js';
+import { mergePointsState, readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
 import { discoverGcodeFiles, discoverGcodeLibrary, discoverPrinters } from './finishPrintDiscovery.js';
 import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
 import {
@@ -104,7 +106,15 @@ app.use('/api', (_req, res, next) => {
 app.use('/assets', express.static(path.join(publicDir, 'assets')));
 
 app.get('/api/status', async (req, res) => {
-  const config = await readConfig();
+  let config = await readConfig();
+  const availability = await readApiBoostAvailability();
+  if (availability && config.tasks.modelBoosts.availabilityCheckedAt !== availability.checkedAt) {
+    config = await readConfig();
+    config.tasks.modelBoosts.availableBoosts = availability.ticketsAvailable;
+    config.tasks.modelBoosts.availabilityCheckedAt = availability.checkedAt;
+    config.tasks.modelBoosts.availabilitySource = 'api';
+    await writeConfig(config);
+  }
   const runs = await readRuns();
   res.json({
     ok: true,
@@ -146,7 +156,7 @@ app.post('/api/points/refresh', async (req, res) => {
     const config = await readConfig();
     const timezone = config.tasks.creality.timezone || 'Europe/Madrid';
     const fullHistory = req.body?.fullHistory === true || config.points.historyComplete !== true;
-    const snapshot = await withAutomationBrowser({}, async (context) => {
+    const snapshot = await readApiPointsSummary({ timezone, fullHistory }) || await withAutomationBrowser({}, async (context) => {
       const page = context.pages()[0] || await context.newPage();
       return readPointsSummary(page, { timezone, fullHistory });
     });
@@ -297,6 +307,9 @@ app.post('/api/creality/favorites', async (req, res) => {
     }
 
     const profile = await readFavoriteProfile(parsed.profileUrl, { requirePublishedDesign: true });
+    if (favorites.some((favorite) => favorite.userId === profile.userId)) {
+      return res.status(409).json({ ok: false, error: 'FAVORITE_PROFILE_DUPLICATE' });
+    }
     profile.indexStatus = 'pending';
     config.crealityFavorites = normalizeFavoriteProfiles([...favorites, profile]);
     await writeConfig(config);
@@ -776,6 +789,7 @@ app.patch('/api/config', async (req, res) => {
       ...(config.crealitySession || {}),
       autoLoginEnabled: input.session.autoLoginEnabled === true
     };
+    if (!config.crealitySession.autoLoginEnabled) await captureRememberedApiAccount(null, false);
     for (const task of Object.values(config.tasks)) {
       task.timezone = timezone;
     }
@@ -792,6 +806,8 @@ app.patch('/api/config', async (req, res) => {
     config.telegram.notifyOnDesignError = input.telegram.notifyOnDesignError !== false;
     config.telegram.notifyOnModelLike = input.telegram.notifyOnModelLike !== false;
     config.telegram.notifyOnModelLikeError = input.telegram.notifyOnModelLikeError !== false;
+    config.telegram.notifyOnModelCollection = input.telegram.notifyOnModelCollection !== false;
+    config.telegram.notifyOnModelCollectionError = input.telegram.notifyOnModelCollectionError !== false;
     config.telegram.notifyOnFinishPrint = input.telegram.notifyOnFinishPrint !== false;
     config.telegram.notifyOnFinishPrintError = input.telegram.notifyOnFinishPrintError !== false;
     config.telegram.notifyOnComment = input.telegram.notifyOnComment !== false;
@@ -964,6 +980,8 @@ app.patch('/api/config', async (req, res) => {
     if (!config.tasks.modelDownloads.enabled) {
       config.tasks.modelLikes.enabled = false;
       config.tasks.modelLikes.nextRunAt = '';
+      config.tasks.modelCollections.enabled = false;
+      config.tasks.modelCollections.nextRunAt = '';
     }
     if (config.tasks.modelDownloads.enabled) {
       const plan = generateDownloadPlan(config.tasks.modelDownloads, new Date());
@@ -979,7 +997,7 @@ app.patch('/api/config', async (req, res) => {
     }
   }
 
-  for (const taskId of ['modelLikes']) {
+  for (const taskId of ['modelLikes', 'modelCollections']) {
     if (!input[taskId]) continue;
     config.tasks[taskId].enabled = Boolean(input[taskId].enabled) && config.tasks.modelDownloads.enabled;
     config.tasks[taskId].windowStart = validClock(input[taskId].windowStart, '08:00');
@@ -1050,6 +1068,15 @@ app.post('/api/tasks/model-likes/run', async (req, res) => {
   }
 });
 
+app.post('/api/tasks/model-collections/run', async (req, res) => {
+  try {
+    const result = await runTaskNow('modelCollections', 'manual');
+    res.json({ ok: true, result });
+  } catch (error) {
+    res.status(409).json({ ok: false, error: error.message });
+  }
+});
+
 app.get('/api/designs', async (req, res) => {
   const page = clamp(Number(req.query.page), 1, Number.MAX_SAFE_INTEGER, 1);
   const pageSize = 20;
@@ -1099,12 +1126,12 @@ app.get('/api/tasks/model-downloads/categories', (_req, res) => {
 });
 
 app.patch('/api/designs/:id/actions/:action', async (req, res) => {
-  const actionKey = ({ like: 'like_model' })[String(req.params.action || '')];
+  const actionKey = ({ like: 'like_model', collection: 'add_to_collection' })[String(req.params.action || '')];
   if (!actionKey) return res.status(400).json({ ok: false, error: 'DESIGN_ACTION_INVALID' });
 
   const startedAt = new Date().toISOString();
-  const taskId = 'modelLikes';
-  const actionLabel = 'Dar me gusta';
+  const taskId = actionKey === 'add_to_collection' ? 'modelCollections' : 'modelLikes';
+  const actionLabel = actionKey === 'add_to_collection' ? 'Añadir a la colección' : 'Dar me gusta';
   const designId = String(req.params.id || '');
   const completed = Boolean(req.body?.completed);
   let currentDesign = null;
@@ -1368,7 +1395,7 @@ async function setIntegrationTaskEnabled(config, taskId, enabled) {
   if (!task) {
     throw Object.assign(new Error('No se encontró la herramienta.'), { code: 'INTEGRATION_TASK_NOT_FOUND' });
   }
-  if (taskId === 'modelLikes' && enabled && config.tasks.modelDownloads.enabled !== true) {
+  if (['modelLikes', 'modelCollections'].includes(taskId) && enabled && config.tasks.modelDownloads.enabled !== true) {
     throw Object.assign(new Error('Activa primero Descubrir diseños.'), { code: 'MODEL_DOWNLOADS_REQUIRED' });
   }
   if (taskId === 'finishPrint' && enabled && !normalizeFinishPrintProfiles(task).length) {
@@ -1385,6 +1412,8 @@ async function setIntegrationTaskEnabled(config, taskId, enabled) {
       task.downloadPlanCursor = 0;
       config.tasks.modelLikes.enabled = false;
       config.tasks.modelLikes.nextRunAt = '';
+      config.tasks.modelCollections.enabled = false;
+      config.tasks.modelCollections.nextRunAt = '';
     }
     if (taskId === 'comments') {
       task.commentPlan = [];
@@ -1441,7 +1470,8 @@ function buildDailyCounters(config, runs) {
     modelDownloads: countTodayRuns(runs, 'modelDownloads', config.tasks.modelDownloads, countDownloadedDesigns),
     comments: countTodayRuns(runs, 'comments', config.tasks.comments, countCreditedComments),
     modelBoosts: countTodayRuns(runs, 'modelBoosts', config.tasks.modelBoosts, countConsumedBoosts),
-    modelLikes: countTodayRuns(runs, 'modelLikes', config.tasks.modelLikes, countActedDesigns)
+    modelLikes: countTodayRuns(runs, 'modelLikes', config.tasks.modelLikes, countActedDesigns),
+    modelCollections: countTodayRuns(runs, 'modelCollections', config.tasks.modelCollections, countActedDesigns)
   };
 }
 
@@ -1510,6 +1540,7 @@ function buildSchedulePreview(config, runs = []) {
   addSingleScheduleItem(items, config.tasks.modelBoosts, 'modelBoosts', 'Impulsar diseños', runs, countConsumedBoosts);
 
   addSingleScheduleItem(items, config.tasks.modelLikes, 'modelLikes', 'Dar me gusta', runs, countActedDesigns);
+  addSingleScheduleItem(items, config.tasks.modelCollections, 'modelCollections', 'Añadir a la colección', runs, countActedDesigns);
   return applyPreviewAutomationGap(items
     .filter((item) => item.runAt)
     .sort((left, right) => new Date(left.runAt).getTime() - new Date(right.runAt).getTime()));
@@ -1769,7 +1800,7 @@ async function rebuildSchedulesForTimezone(config) {
   const checkin = config.tasks.creality;
   checkin.nextRunAt = checkin.enabled ? scheduleNextRun(checkin) : '';
 
-  for (const taskId of ['modelLikes']) {
+  for (const taskId of ['modelLikes', 'modelCollections']) {
     const task = config.tasks[taskId];
     task.nextRunAt = task.enabled ? scheduleNextRun(task) : '';
   }

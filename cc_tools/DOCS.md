@@ -21,7 +21,17 @@ La configuración, la sesión del navegador, el historial y las capturas se alma
 
 ## Chromium y verificaciones de seguridad
 
-El navegador de sesión se inicia como un proceso visible independiente y Playwright se conecta mediante CDP. Mantiene el perfil existente en `/data/browser-session/chromium`, incluidas sus cookies y almacenamiento local. No requiere cambiar ajustes ni volver a iniciar sesión si el perfil sigue siendo válido. La conexión de depuración usa un puerto temporal en loopback dentro del contenedor; no se publica en Home Assistant.
+Las tareas intentan primero la API de Creality Cloud. Cuando se necesita el respaldo o un acceso interactivo, el navegador de sesión se inicia como un proceso visible independiente y Playwright se conecta mediante CDP. Mantiene el perfil existente en `/data/browser-session/chromium`, incluidas sus cookies y almacenamiento local. No requiere cambiar ajustes ni volver a iniciar sesión si el perfil sigue siendo válido. La conexión de depuración usa un puerto temporal en loopback dentro del contenedor; no se publica en Home Assistant.
+
+### Inicio automático por API
+
+Con **Ajustes > Sesión > Creality Cloud > Inicio de sesión automático** habilitado, abre y cierra una vez el navegador remoto con tu cuenta recordada. CC Tools conserva su token de identidad en el directorio privado `/data`, sin almacenar contraseñas nuevas ni mostrar credenciales en los logs. Después puede obtener una sesión de aplicación mediante OAuth por HTTP y verifica que el perfil recuperado coincida con el configurado. Al desactivar el inicio automático se elimina esa copia. Si se requiere intervención, mantiene el respaldo del navegador.
+
+### Añadir a la colección
+
+La tarjeta permite una ejecución manual o programar una acción diaria sobre los diseños descargados, con prioridad opcional de autores favoritos. Su programación requiere **Descubrir diseños** habilitado. Los diseños ya guardados fuera de CC Tools se registran y se omiten para continuar con otro; no se les atribuyen puntos nuevos. **Modelos descargados** incluye columna y filtro de colección, así como corrección manual del estado local; esta corrección no cambia la colección en Creality Cloud.
+
+El guardado aceptado y la recompensa confirmada se muestran por separado. Un intento con respuesta incierta no se repite automáticamente. Las impresiones y canjes mantienen además registros privados en `/data/api-print-intents` y `/data/api-shop-intents`; comprueba el Banco de trabajo o los pedidos antes de liberar un intento incierto.
 
 Se conserva la gestión de Cloudflare de 1.0.47: espera pasiva, aviso para abrir el navegador remoto y comprobación periódica de las tareas pausadas. El cambio de arranque se ha comprobado en Home Assistant en CC Tools Dev, pero no garantiza que Cloudflare acepte siempre la sesión. La casilla de verificación sigue siendo manual.
 

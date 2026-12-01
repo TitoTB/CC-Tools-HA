@@ -145,6 +145,14 @@ const fields = {
   likesWindowStart: $('#likes-window-start'),
   likesWindowEnd: $('#likes-window-end'),
   likesPrioritizeFavorites: $('#likes-prioritize-favorites'),
+  collectionsLastRun: $('#collections-last-run'),
+  collectionsNextRun: $('#collections-next-run'),
+  collectionsEnabled: $('#collections-enabled'),
+  collectionsDailyBadge: $('#collections-daily-badge'),
+  collectionsWindowStart: $('#collections-window-start'),
+  collectionsWindowEnd: $('#collections-window-end'),
+  collectionsPrioritizeFavorites: $('#collections-prioritize-favorites'),
+  collectionsConfigModal: $('#collections-config-modal'),
   telegramEnabled: $('#telegram-enabled'),
   telegramToken: $('#telegram-token'),
   telegramChat: $('#telegram-chat'),
@@ -156,6 +164,8 @@ const fields = {
   notifyDesignError: $('#notify-design-error'),
   notifyModelLike: $('#notify-model-like'),
   notifyModelLikeError: $('#notify-model-like-error'),
+  notifyModelCollection: $('#notify-model-collection'),
+  notifyModelCollectionError: $('#notify-model-collection-error'),
   notifyFinishPrint: $('#notify-finish-print'),
   notifyFinishPrintError: $('#notify-finish-print-error'),
   notifyComment: $('#notify-comment'),
@@ -199,6 +209,7 @@ const fields = {
   designsFilterFrom: $('#designs-filter-from'),
   designsFilterTo: $('#designs-filter-to'),
   designsFilterLike: $('#designs-filter-like'),
+  designsFilterCollection: $('#designs-filter-collection'),
   designsFilterComment: $('#designs-filter-comment'),
   designsFilterFavoriteAuthor: $('#designs-filter-favorite-author'),
   toolConfigModal: $('#tool-config-modal'),
@@ -592,6 +603,7 @@ fields.finishPrintEnabled.addEventListener('change', async () => {
 fields.modelsEnabled.addEventListener('change', async () => {
   if (!fields.modelsEnabled.checked) {
     fields.likesEnabled.checked = false;
+    fields.collectionsEnabled.checked = false;
   }
   if (await saveConfig({ includeModels: true })) {
     toast(fields.modelsEnabled.checked ? 'Descarga de diseños activada.' : 'Descarga de diseños desactivada.');
@@ -608,6 +620,27 @@ fields.likesEnabled.addEventListener('change', async () => {
     toast(fields.likesEnabled.checked ? 'Me gusta activado.' : 'Me gusta desactivado.');
   }
 });
+
+fields.collectionsEnabled.addEventListener('change', async () => {
+  if (fields.collectionsEnabled.checked && !fields.modelsEnabled.checked) {
+    fields.collectionsEnabled.checked = false;
+    toast('Activa primero la descarga de diseños.');
+    return;
+  }
+  if (await saveConfig({ includeCollections: true })) {
+    toast(fields.collectionsEnabled.checked ? 'Colecciones activadas.' : 'Colecciones desactivadas.');
+  }
+});
+
+$('#open-collections-config').addEventListener('click', () => { fields.collectionsConfigModal.hidden = false; });
+$('#close-collections-config').addEventListener('click', () => { fields.collectionsConfigModal.hidden = true; });
+fields.collectionsConfigModal.addEventListener('click', (event) => {
+  if (event.target === fields.collectionsConfigModal) fields.collectionsConfigModal.hidden = true;
+});
+$('#save-collections-config').addEventListener('click', async () => {
+  if (await programTool(fields.collectionsEnabled, () => saveConfig({ includeCollections: true }))) toast('Colecciones programadas.');
+});
+$('#run-collections-now').addEventListener('click', runCollectionsWithProgress);
 
 $('#open-tool-config').addEventListener('click', () => {
   fields.toolConfigModal.hidden = false;
@@ -940,9 +973,9 @@ fields.designsTableBody.addEventListener('click', async (event) => {
   if (actionButton) {
     const design = state.designs.items.find((item) => item.id === actionButton.dataset.designId);
     const action = actionButton.dataset.designAction;
-    if (!design || action !== 'like') return;
+    if (!design || !['like', 'collection'].includes(action)) return;
 
-    const completedField = 'likeCompleted';
+    const completedField = action === 'collection' ? 'collectionCompleted' : 'likeCompleted';
     actionButton.disabled = true;
     const result = await api(
       `/api/designs/${encodeURIComponent(design.id)}/actions/${action}`,
@@ -973,17 +1006,39 @@ $('#wizard-open-login').addEventListener('click', async () => {
   await openCrealityViewer();
 });
 
-$('#wizard-next').addEventListener('click', advanceWizard);
+$('#wizard-next').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await advanceWizard();
+  } catch (error) {
+    toast(error?.message || 'No se pudo continuar con la configuración.');
+  } finally {
+    button.disabled = false;
+  }
+});
 $('#skip-wizard').addEventListener('click', async (event) => {
   event.preventDefault();
   await completeWizard();
 });
 
-$('#wizard-test-telegram').addEventListener('click', async () => {
-  const saved = await saveWizardTelegram({ requireCredentials: true });
-  if (!saved) return;
-  const result = await api('/api/telegram/test', { method: 'POST' });
-  toast(result.ok ? 'Mensaje enviado.' : result.error);
+$('#wizard-test-telegram').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Enviando…';
+  try {
+    const saved = await saveWizardTelegram({ requireCredentials: true });
+    if (!saved) return;
+    const result = await api('/api/telegram/test', { method: 'POST' });
+    toast(result.ok ? 'Mensaje enviado.' : (result.error || 'No se pudo enviar el mensaje de prueba.'));
+  } catch (error) {
+    toast(`No se pudo enviar el mensaje de prueba: ${error?.message || String(error)}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
 });
 
 $('#open-login').addEventListener('click', async () => {
@@ -1110,6 +1165,21 @@ async function saveConfig(options = {}) {
     };
   }
 
+  if (options.includeCollections) {
+    if (fields.collectionsEnabled.checked && !fields.modelsEnabled.checked) {
+      fields.collectionsEnabled.checked = false;
+      toast('Activa primero la descarga de diseños.');
+      render();
+      return false;
+    }
+    body.modelCollections = {
+      enabled: fields.collectionsEnabled.checked,
+      windowStart: fields.collectionsWindowStart.value,
+      windowEnd: fields.collectionsWindowEnd.value,
+      prioritizeFavorites: fields.collectionsPrioritizeFavorites.checked
+    };
+  }
+
   if (options.includeTelegram) {
     body.telegram = {
       enabled: fields.telegramEnabled.checked,
@@ -1121,6 +1191,8 @@ async function saveConfig(options = {}) {
       notifyOnDesignError: fields.notifyDesignError.checked,
       notifyOnModelLike: fields.notifyModelLike.checked,
       notifyOnModelLikeError: fields.notifyModelLikeError.checked,
+      notifyOnModelCollection: fields.notifyModelCollection.checked,
+      notifyOnModelCollectionError: fields.notifyModelCollectionError.checked,
       notifyOnFinishPrint: fields.notifyFinishPrint.checked,
       notifyOnFinishPrintError: fields.notifyFinishPrintError.checked,
       notifyOnComment: fields.notifyComment.checked,
@@ -2232,7 +2304,7 @@ async function loadDesigns(page = state.designs.page) {
 }
 
 function emptyDesignFilters() {
-  return { from: '', to: '', like: 'all', comment: 'all', favoriteAuthor: 'all' };
+  return { from: '', to: '', like: 'all', collection: 'all', comment: 'all', favoriteAuthor: 'all' };
 }
 
 function readDesignFilters() {
@@ -2240,6 +2312,7 @@ function readDesignFilters() {
     from: fields.designsFilterFrom.value,
     to: fields.designsFilterTo.value,
     like: fields.designsFilterLike.value,
+    collection: fields.designsFilterCollection.value,
     comment: fields.designsFilterComment.value,
     favoriteAuthor: fields.designsFilterFavoriteAuthor.value
   };
@@ -2249,6 +2322,7 @@ function setDesignFilterFields(filters) {
   fields.designsFilterFrom.value = filters.from || '';
   fields.designsFilterTo.value = filters.to || '';
   fields.designsFilterLike.value = filters.like || 'all';
+  fields.designsFilterCollection.value = filters.collection || 'all';
   fields.designsFilterComment.value = filters.comment || 'all';
   fields.designsFilterFavoriteAuthor.value = filters.favoriteAuthor || 'all';
 }
@@ -2256,6 +2330,7 @@ function setDesignFilterFields(filters) {
 function designFiltersAreActive(filters = state.designs.filters) {
   return Boolean(filters?.from || filters?.to
     || filters?.like !== 'all'
+    || filters?.collection !== 'all'
     || filters?.comment !== 'all'
     || filters?.favoriteAuthor !== 'all');
 }
@@ -2429,6 +2504,23 @@ async function runLikesWithProgress() {
   }
 }
 
+async function runCollectionsWithProgress() {
+  const button = $('#run-collections-now');
+  if (button.disabled || !(await saveConfig({ includeCollections: true }))) return;
+  button.disabled = true;
+  fields.collectionsConfigModal.hidden = true;
+  try {
+    await runWithProgress({
+      title: 'Añadir a la colección',
+      steps: ['Comprobando la colección...', 'Guardando el diseño por API', 'Resultado'],
+      activeMessage: 'Buscando un diseño pendiente y comprobando su recompensa...',
+      endpoint: '/api/tasks/model-collections/run',
+      body: {},
+      after: async () => loadDesigns(state.designs.page)
+    });
+  } finally { button.disabled = state.scheduler?.running === true; }
+}
+
 async function runWithProgress({ title, steps, activeMessage, endpoint, body, after }) {
   fields.runProgressModal.hidden = false;
   $('#run-progress-title').textContent = title;
@@ -2542,6 +2634,7 @@ function render() {
   const comments = state.config.tasks.comments;
   const boosts = state.config.tasks.modelBoosts;
   const likes = state.config.tasks.modelLikes;
+  const collections = state.config.tasks.modelCollections;
   renderPointsCounter(state.config.points || {});
   renderShopGoal(state.config.shopGoal || {});
   renderShopOrders(state.config.shopOrders || {});
@@ -2595,6 +2688,12 @@ function render() {
   fields.likesWindowEnd.value = likes.windowEnd;
   fields.likesPrioritizeFavorites.checked = likes.prioritizeFavorites !== false;
   $('#run-likes-now').disabled = state.scheduler?.running === true;
+  renderLastExecution(fields.collectionsLastRun, collections);
+  fields.collectionsEnabled.checked = collections.enabled;
+  fields.collectionsWindowStart.value = collections.windowStart;
+  fields.collectionsWindowEnd.value = collections.windowEnd;
+  fields.collectionsPrioritizeFavorites.checked = collections.prioritizeFavorites !== false;
+  $('#run-collections-now').disabled = state.scheduler?.running === true;
   renderDailyCounters();
   renderNextExecutions();
 
@@ -2607,6 +2706,8 @@ function render() {
   fields.notifyDesignError.checked = state.config.telegram.notifyOnDesignError !== false;
   fields.notifyModelLike.checked = state.config.telegram.notifyOnModelLike !== false;
   fields.notifyModelLikeError.checked = state.config.telegram.notifyOnModelLikeError !== false;
+  fields.notifyModelCollection.checked = state.config.telegram.notifyOnModelCollection !== false;
+  fields.notifyModelCollectionError.checked = state.config.telegram.notifyOnModelCollectionError !== false;
   fields.notifyFinishPrint.checked = state.config.telegram.notifyOnFinishPrint !== false;
   fields.notifyFinishPrintError.checked = state.config.telegram.notifyOnFinishPrintError !== false;
   fields.notifyComment.checked = state.config.telegram.notifyOnComment !== false;
@@ -2633,6 +2734,7 @@ function renderNextExecutions() {
   fields.commentsNextRun.textContent = formatDate(next.comments);
   fields.boostsNextRun.textContent = formatDate(next.modelBoosts);
   fields.likesNextRun.textContent = formatDate(next.modelLikes);
+  fields.collectionsNextRun.textContent = formatDate(next.modelCollections);
 }
 
 function renderLastExecution(node, task = {}) {
@@ -2674,6 +2776,7 @@ function notificationSuccessFields() {
     fields.notifySuccess,
     fields.notifyDesignDownload,
     fields.notifyModelLike,
+    fields.notifyModelCollection,
     fields.notifyFinishPrint,
     fields.notifyComment,
     fields.notifyModelBoost,
@@ -2687,6 +2790,7 @@ function notificationErrorFields() {
     fields.notifyError,
     fields.notifyDesignError,
     fields.notifyModelLikeError,
+    fields.notifyModelCollectionError,
     fields.notifyFinishPrintError,
     fields.notifyCommentError,
     fields.notifyModelBoostError,
@@ -3260,9 +3364,11 @@ function renderRuns() {
     const item = document.createElement('article');
     item.className = `run run-${run.status}`;
     item.innerHTML = `
-      <div>
+      <div class="run-header"><div>
         <strong>${taskLabel(run.taskId)} · ${labelStatus(run.status)}</strong>
         <span>${formatDate(run.finishedAt || run.createdAt)} · ${escapeHtml(run.source || '')}</span>
+      </div>
+      ${renderRunIndicators(run)}
       </div>
       <p>${escapeHtml(run.message || '')}</p>
       ${renderRunDetails(run)}
@@ -3278,6 +3384,19 @@ function renderRuns() {
   fields.logsPrev.disabled = state.logs.page <= 1;
   fields.logsNext.disabled = state.logs.page >= state.logs.totalPages;
   fields.downloadVisibleLogs.disabled = !state.logs.items.length;
+}
+
+function renderRunIndicators(run) {
+  const details = run.details || {};
+  const channel = details.execution?.label || 'Desconocido';
+  const executed = details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
+    ? 'Sí' : run.status === 'skipped' ? 'No' : 'No confirmado';
+  const statuses = [details.rewardVerification?.status, ...(details.downloaded || []).map((item) => item.rewardStatus || item.rewardVerification?.status), ...(details.acted || []).map((item) => item.rewardVerification?.status)].filter(Boolean);
+  const reward = statuses.includes('credited') ? 'Sí' : statuses.includes('not_credited') ? 'No' : 'No verificado';
+  const channelStyle = details.execution?.channel === 'api' ? 'is-positive'
+    : details.execution?.channel === 'browser' || /playwright/i.test(channel) ? 'is-browser' : '';
+  const stateStyle = (value) => value === 'Sí' ? 'is-positive' : value === 'No' ? 'is-negative' : '';
+  return `<div class="run-indicators" aria-label="Indicadores de ejecución"><span class="${channelStyle}">Canal: ${escapeHtml(channel)}</span><span class="${stateStyle(executed)}">Ejecutada: ${executed}</span><span class="${stateStyle(reward)}">Puntos: ${reward}</span></div>`;
 }
 
 function downloadVisibleLogs() {
@@ -3324,6 +3443,7 @@ function renderDailyCounters() {
   renderDailyBadge(fields.commentsDailyBadge, state.dailyCounters.comments, tasks.comments.dailyLimit || 0);
   renderDailyBadge(fields.boostsDailyBadge, state.dailyCounters.modelBoosts, tasks.modelBoosts.availableBoosts || 0);
   renderDailyBadge(fields.likesDailyBadge, state.dailyCounters.modelLikes, tasks.modelLikes.dailyLimit || 1);
+  renderDailyBadge(fields.collectionsDailyBadge, state.dailyCounters.modelCollections, tasks.modelCollections.dailyLimit || 1);
 }
 
 function renderDailyBadge(node, count, max) {
@@ -3435,6 +3555,7 @@ function renderDesigns() {
       <td>${designAuthorCell(design)}</td>
       <td>${designCategoryCell(design)}</td>
       <td>${statusIcon('heart', design.likeCompleted, design.likeActionState, design.id, 'like')}</td>
+      <td>${statusIcon('bookmark', design.collectionCompleted, design.collectionActionState, design.id, 'collection')}</td>
       <td>${commentStatusIcon(design.commentCompleted)}</td>
       <td>${boostStatusIcon(design.boostCount)}</td>
     `;
@@ -3445,7 +3566,7 @@ function renderDesigns() {
     const message = state.designs.query || designFiltersAreActive()
       ? 'No se encontraron diseños que coincidan con la búsqueda o los filtros.'
       : 'Todavía no hay diseños descargados.';
-    fields.designsTableBody.innerHTML = `<tr><td colspan="7">${message}</td></tr>`;
+    fields.designsTableBody.innerHTML = `<tr><td colspan="8">${message}</td></tr>`;
   }
 
   fields.designsPage.textContent = `Página ${state.designs.page} de ${state.designs.totalPages}`;
@@ -3478,7 +3599,7 @@ async function advanceWizard() {
   if (step === 1) {
     const result = await api('/api/tasks/creality/login/close', { method: 'POST' });
     if (!result.ok) {
-      toast(result.error);
+      toast(result.message || result.error);
       return;
     }
     profileRefreshAttempted = false;
@@ -3521,13 +3642,17 @@ async function saveWizardTelegram({ requireCredentials = false } = {}) {
   fields.notifyDesignError.checked = true;
   fields.notifyModelLike.checked = true;
   fields.notifyModelLikeError.checked = true;
+  fields.notifyModelCollection.checked = true;
+  fields.notifyModelCollectionError.checked = true;
   return saveConfig({ includeTelegram: true });
 }
 
 function maybeShowWizard() {
   if (!state.config.setup?.assistantCompleted) {
+    if (!fields.wizardModal.hidden) return;
     $('#wizard-telegram-chat').value = fields.telegramChat.value;
-    showWizardStep(1);
+    const visibleStep = Number($('.wizard-step.is-visible')?.dataset.wizardStep);
+    showWizardStep(Number.isFinite(visibleStep) && visibleStep > 0 ? visibleStep : 1);
     fields.wizardModal.hidden = false;
   }
 }
@@ -3600,6 +3725,12 @@ function renderRunDetails(run) {
   ]);
   const items = [];
 
+  if (run.details?.execution?.label) {
+    const fallback = run.details.execution.fallbackUsed ? ' · respaldo activado' : '';
+    items.push(`<li><strong>Canal de ejecución</strong>: ${escapeHtml(run.details.execution.label)}${fallback}</li>`);
+    if (run.details.execution.fallbackReason) items.push(`<li><strong>Motivo del respaldo</strong>: ${escapeHtml(run.details.execution.fallbackReason)}</li>`);
+  }
+
   for (const failure of failures) {
     const title = escapeHtml(failure.title || 'Diseño desconocido');
     const error = escapeHtml(failure.error || 'Error desconocido');
@@ -3629,7 +3760,8 @@ function renderRunDetails(run) {
   for (const design of alreadyApplied) {
     const title = escapeHtml(design.title || 'Diseño sin título');
     const url = design.url ? ` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
-    items.push(`<li><strong>${title}</strong>: ya tenía el me gusta aplicado; se omitió${url}</li>`);
+    const action = design.previousAction === 'download' || run.taskId === 'modelDownloads' ? 'ya estaba descargado' : design.previousAction === 'comment' || run.taskId === 'comments' ? 'ya tenía un comentario del usuario' : 'ya tenía el me gusta aplicado';
+    items.push(`<li><strong>${title}</strong>: ${action}; se registró y se omitió${url}</li>`);
   }
 
   if (run.taskId === 'modelBoosts' && run.details?.raffle) {

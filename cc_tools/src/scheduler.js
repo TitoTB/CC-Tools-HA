@@ -39,7 +39,8 @@ const TASK_IDS = [
   'modelDownloads',
   'comments',
   'modelBoosts',
-  'modelLikes'
+  'modelLikes',
+  'modelCollections'
 ];
 const MIN_AUTOMATION_GAP_MINUTES = 10;
 const SILENT_RETRY_MINUTES = 10;
@@ -609,7 +610,7 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
       startedAt,
       finishedAt: new Date().toISOString(),
       screenshots: [],
-      details: { orderNumber: result.orderNumber, product: { id: goal.productId, name: goal.name, points: goal.points, imageUrl: goal.imageUrl } }
+      details: { execution: result.execution, orderNumber: result.orderNumber, product: { id: goal.productId, name: goal.name, points: goal.points, imageUrl: goal.imageUrl } }
     });
     if (config.telegram.enabled && config.telegram.notifyOnShopRedemption !== false) {
       await sendTelegram(config, `🎁 CC Tools: Objetivo canjeado\n${goal.name}\n${goal.points} puntos`).catch((error) => {
@@ -646,7 +647,7 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
         startedAt,
         finishedAt: new Date().toISOString(),
         screenshots: [],
-        details: { failures: [{ title: goal.name, error: error.message, diagnostic }], diagnostics: [diagnostic] }
+        details: { execution: error.execution, failures: [{ title: goal.name, error: error.message, diagnostic }], diagnostics: [diagnostic] }
       });
       const recovery = event.notificationRequired
         ? await attemptAutomaticSessionRecovery(config, { force: true })
@@ -678,7 +679,7 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
       startedAt,
       finishedAt: new Date().toISOString(),
       screenshots: error.screenshot ? [error.screenshot] : [],
-      details: { failures: [{ title: goal.name, error: goal.lastMessage, diagnostic }], diagnostics: [diagnostic] }
+      details: { execution: error.execution, failures: [{ title: goal.name, error: goal.lastMessage, diagnostic }], diagnostics: [diagnostic] }
     });
     if (config.telegram.enabled && config.telegram.notifyOnShopRedemptionError !== false) {
       await sendTelegram(config, `❌ CC Tools: No se pudo canjear el objetivo\n${goal.name}\n${goal.lastMessage}`).catch((telegramError) => {
@@ -881,6 +882,7 @@ async function appendExecutionError(taskId, source, startedAt, error, options = 
   });
   const details = {
     file: error.finishPrintFile || null,
+    execution: error.execution || { channel: 'unknown', label: 'No determinado', fallbackUsed: false },
     failures: [{
       code: diagnostic.code,
       category: diagnostic.category,
@@ -913,6 +915,7 @@ function taskDisplayName(taskId) {
     comments: 'Comentarios',
     modelBoosts: 'Impulsar diseños',
     modelLikes: 'Dar me gusta',
+    modelCollections: 'Añadir a la colección',
     shopOrders: 'Seguimiento de pedidos',
     shopRedemption: 'Canje de objetivo'
   })[taskId] || taskId;
@@ -1146,21 +1149,27 @@ export function delayPendingTaskPlan(taskConfig, taskId, delayedRunAt) {
 function executeTask(taskId, taskConfig, options, config) {
   const ownershipOptions = { ...options, ownUserId: config.crealityProfile?.userId || '' };
   if (taskId === 'creality') return runCrealityCheckin({ ...options, timezone: taskConfig.timezone });
+  const browserResult = async (promise) => {
+    const result = await promise;
+    if (result.skipped) return result;
+    return { ...result, details: { ...result.details, execution: result.details?.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: false } } };
+  };
   if (taskId === 'finishPrint') {
-    return startVirtualPrint(options.finishPrintSelection
+    return browserResult(startVirtualPrint(options.finishPrintSelection
       ? manualVirtualPrintConfig(taskConfig, options.finishPrintSelection)
-      : taskConfig);
+      : taskConfig));
   }
-  if (taskId === 'modelDownloads') return runModelDownloads(taskConfig, ownershipOptions);
-  if (taskId === 'comments') return runModelComment(taskConfig, ownershipOptions);
+  if (taskId === 'modelDownloads') return browserResult(runModelDownloads(taskConfig, ownershipOptions));
+  if (taskId === 'comments') return browserResult(runModelComment(taskConfig, ownershipOptions));
   if (taskId === 'modelBoosts') {
-    return runModelBoost({
+    return browserResult(runModelBoost({
       ...taskConfig,
       ownUserId: ownershipOptions.ownUserId,
       executionSource: options.executionSource
-    });
+    }));
   }
-  if (taskId === 'modelLikes') return runModelAction('like_model', taskConfig, ownershipOptions);
+  if (taskId === 'modelLikes') return browserResult(runModelAction('like_model', taskConfig, ownershipOptions));
+  if (taskId === 'modelCollections') return browserResult(runModelAction('add_to_collection', taskConfig, ownershipOptions));
   throw new Error(`Tarea desconocida: ${taskId}`);
 }
 
@@ -1309,15 +1318,16 @@ async function notifyTaskResult(config, taskId, status, result, healthEvent = {}
     return;
   }
 
-  if (taskId === 'modelLikes') {
-    const info = actionInfo('like_model');
+  if (['modelLikes', 'modelCollections'].includes(taskId)) {
+    const collection = taskId === 'modelCollections';
+    const info = actionInfo(collection ? 'add_to_collection' : 'like_model');
     const acted = result.details?.acted || [];
     const failures = result.details?.failures || [];
 
-    const notifySuccess = config.telegram.notifyOnModelLike !== false;
-    const notifyError = config.telegram.notifyOnModelLikeError !== false;
+    const notifySuccess = config.telegram[collection ? 'notifyOnModelCollection' : 'notifyOnModelLike'] !== false;
+    const notifyError = config.telegram[collection ? 'notifyOnModelCollectionError' : 'notifyOnModelLikeError'] !== false;
 
-    if (notifySuccess) {
+    if (notifySuccess && (!collection || status === 'success')) {
       for (const design of acted) {
         await sendTelegram(config, `${info.telegramSuccess}\n<a href="${escapeTelegramHtmlAttribute(design.url)}">${escapeTelegramHtml(design.title)}</a>`, {
           parseMode: 'HTML'
@@ -1350,7 +1360,7 @@ function updateDependentModelActions(config, taskId, result) {
   const downloaded = result.details?.downloaded?.length || 0;
   if (downloaded <= 0) return;
 
-  for (const dependentTaskId of ['modelLikes']) {
+  for (const dependentTaskId of ['modelLikes', 'modelCollections']) {
     const task = config.tasks[dependentTaskId];
     if (!task?.enabled) continue;
     task.nextRunAt = scheduleNextRun(task, new Date());
@@ -1741,6 +1751,7 @@ function shouldNotifyIncident(config, taskId) {
   if (taskId === 'creality') return config.telegram.notifyOnError !== false;
   if (taskId === 'modelDownloads') return config.telegram.notifyOnDesignError !== false;
   if (taskId === 'modelLikes') return config.telegram.notifyOnModelLikeError !== false;
+  if (taskId === 'modelCollections') return config.telegram.notifyOnModelCollectionError !== false;
   if (taskId === 'finishPrint') return config.telegram.notifyOnFinishPrintError !== false;
   if (taskId === 'comments') return config.telegram.notifyOnCommentError !== false;
   if (taskId === 'modelBoosts') return config.telegram.notifyOnModelBoostError !== false;

@@ -1,3 +1,4 @@
+import { apiPost } from './apiSession.js';
 export const POINTS_HISTORY_URL = 'https://www.crealitycloud.com/es/incentive-points?thirdType=transaction-details';
 const FULL_HISTORY_MAX_READS = 300;
 const FULL_HISTORY_STABLE_SCROLLS = 8;
@@ -64,6 +65,8 @@ export async function readPointsSummary(page, {
   fallbackTotal = null,
   fullHistory = false
 } = {}) {
+  const api = await readApiPointsSummary({ timezone, fullHistory });
+  if (api) return api;
   const checkedAt = new Date();
   try {
     await page.goto(POINTS_HISTORY_URL, { waitUntil: 'domcontentloaded' });
@@ -113,6 +116,41 @@ export async function readPointsSummary(page, {
   } catch (error) {
     return unavailableSummary(timezone, checkedAt, error.message || String(error));
   }
+}
+
+export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHistory = false, now = new Date() } = {}, post = apiPost) {
+  const profile = await post('/api/cxy/v3/user/getInfo', {});
+  const total = profile.result?.walletUserInfo?.kwbeans;
+  if (!profile.ok || typeof total !== 'number' || !Number.isFinite(total)) return null;
+  const today = localDateKey(now, timezone);
+  const transactions = [];
+  let complete = false;
+  let readEnough = false;
+  const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  for (let page = 1; page <= FULL_HISTORY_MAX_READS; page++) {
+    const response = await post('/api/cxy/v2/kwbeans/recordListPage', { page, pageSize: 100, fromTypes: [] });
+    if (!response.ok || !Array.isArray(response.result?.list)) return null;
+    const list = response.result.list;
+    for (const record of list) {
+      if (record.isReceived === false) continue;
+      const timestamp = Number(record.receiveTime || record.createTime);
+      const amount = Number(record.kwbeans);
+      if (!Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(amount) || typeof record.isDeduct !== 'boolean') return null;
+      const parts = Object.fromEntries(formatter.formatToParts(new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)).map((part) => [part.type, part.value]));
+      const date = `${parts.year}-${parts.month}-${parts.day}`;
+      const sourceType = pointTransactionSourceLabel(record.fromDesc || record.remark || '');
+      transactions.push({ date, time: `${parts.hour}:${parts.minute}:${parts.second}`, amount: record.isDeduct ? -Math.abs(amount) : Math.abs(amount), type: classifyPointTask(sourceType), sourceType });
+      if (date < today) readEnough = true;
+    }
+    const count = Number(response.result.count);
+    if (list.length < 100 || (Number.isFinite(count) && page * 100 >= count)) { complete = true; break; }
+    if (!fullHistory && readEnough) break;
+  }
+  if (fullHistory && !complete) return null;
+  if (!fullHistory && !complete && !readEnough) return null;
+  const merged = mergePointTransactions([], transactions);
+  const earned = merged.filter((item) => item.date === today && item.amount > 0);
+  return { status: 'current', total, earnedToday: earned.reduce((sum, item) => sum + item.amount, 0), transactionCount: earned.length, transactions: merged, date: today, updatedAt: now.toISOString(), historyComplete: complete, channel: 'api' };
 }
 
 async function scrollPointsPage(page) {

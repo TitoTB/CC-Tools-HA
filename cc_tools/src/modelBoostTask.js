@@ -1,5 +1,5 @@
 import { withAutomationBrowser } from './browserManager.js';
-import { executeRaffle } from './crealityTask.js';
+import { executeRaffle, reconcileRafflePoints } from './crealityTask.js';
 import {
   captureDiagnosticScreenshot,
   diagnoseTaskError,
@@ -11,6 +11,9 @@ import { forwardAuthenticationHeaders } from './finishPrintDiscovery.js';
 import { readPointsSummary } from './pointsCounter.js';
 import { markDesignBoosted, readDesigns, readRuns, updateDesignOwnership } from './storage.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
+import { readApiBoostAvailability } from './apiBoostAvailability.js';
+import { tryApiBoost } from './apiBoost.js';
+import { runApiLottery } from './apiLottery.js';
 
 const BOOST_PAGE_URL = 'https://www.crealitycloud.com/es/user/boost';
 const BOOST_COUNT_URL = 'https://www.crealitycloud.com/api/cxy/v2/boost/count';
@@ -41,6 +44,29 @@ export async function runModelBoost(taskConfig = {}) {
     });
   }
   const candidates = boostCandidatesForRun(designs, runs, taskConfig.timezone);
+
+  const apiBoost = await tryApiBoost(candidates, taskConfig.ownUserId, {
+    markBoosted: markDesignBoosted,
+    verify: verifyBoostLottery,
+    raffle: async () => {
+      const trace = {};
+      const result = await runApiLottery(5, undefined, undefined, trace);
+      if (result) return result;
+      return withAutomationBrowser({}, async (context) => {
+        const screenshots = [];
+        const page = context.pages()[0] || await context.newPage();
+        const before = await readPointsSummary(page, { timezone: taskConfig.timezone });
+        const browserResult = await executeRaffle(page, screenshots, { activeChannel: 5, skipApi: true });
+        let after = await readPointsSummary(page, { timezone: taskConfig.timezone });
+        if ((browserResult.prizes || []).includes('Premio no identificado') && Number(after?.total) <= Number(before?.total)) {
+          await page.waitForTimeout(10000);
+          after = await readPointsSummary(page, { timezone: taskConfig.timezone });
+        }
+        return { ...reconcileRafflePoints(browserResult, before, after), pointsSummary: after, screenshots, channel: 'browser', fallbackReason: trace.fallbackReason };
+      });
+    }
+  });
+  if (apiBoost) return apiBoost;
 
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
@@ -152,11 +178,12 @@ export async function runModelBoost(taskConfig = {}) {
       ensureAccepted(comment, 'BOOST_COMMENT_FAILED', 'El boost se aplicó, pero no se pudo publicar su comentario especial.');
 
       const pointsBeforeRaffle = await readPointsSummary(page, { timezone: taskConfig.timezone });
-      const raffle = await executeRaffle(page, screenshots, { activeChannel: 5 });
+      let raffle = await executeRaffle(page, screenshots, { activeChannel: 5 });
       const pointsSummary = await readPointsSummary(page, {
         timezone: taskConfig.timezone,
         fallbackTotal: pointsBeforeRaffle?.total
       });
+      raffle = reconcileRafflePoints(raffle, pointsBeforeRaffle, pointsSummary);
       const rewardVerification = verifyBoostLottery(raffle);
       const boosted = [{ ...(updatedDesign || design), modelGroupId, rewardVerification }];
 
@@ -243,6 +270,8 @@ export async function runModelBoost(taskConfig = {}) {
 }
 
 export async function checkModelBoostAvailability(taskConfig = {}) {
+  const apiAvailability = await readApiBoostAvailability();
+  if (apiAvailability) return apiAvailability;
   const designs = selectBoostCandidates(
     await readDesigns(),
     taskConfig.ownUserId,
@@ -278,14 +307,11 @@ export async function checkModelBoostAvailability(taskConfig = {}) {
 }
 
 async function readBoostAvailability(page, authenticationHeaders) {
-  const countResponse = await postJson(page, BOOST_COUNT_URL, { state: 1 }, authenticationHeaders);
-  ensureAccepted(countResponse, 'BOOST_COUNT_FAILED', 'No se pudo consultar el número de boletos boost disponibles.');
   const listResponse = await postJson(page, BOOST_LIST_URL, { page: 1, pageSize: 100, state: 1 }, authenticationHeaders);
   ensureAccepted(listResponse, 'BOOST_LIST_FAILED', 'No se pudo consultar la lista de boletos boost.');
   return {
     ticketsAvailable: Math.max(
       0,
-      Number(countResponse.body?.result?.count) || 0,
       Number(listResponse.body?.result?.count) || 0
     )
   };
@@ -409,7 +435,7 @@ export function boostAttemptDisposition({
 }
 
 export function verifyBoostLottery(raffle) {
-  if (raffle?.status === 'completed') {
+  if (raffle?.status === 'completed' && !(raffle.prizes || []).includes('Premio no identificado')) {
     return {
       status: 'lottery_completed',
       source: 'raffle',
