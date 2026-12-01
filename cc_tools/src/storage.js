@@ -84,6 +84,8 @@ const DEFAULT_CONFIG = {
     notifyOnDesignError: true,
     notifyOnModelLike: true,
     notifyOnModelLikeError: true,
+    notifyOnModelCollection: true,
+    notifyOnModelCollectionError: true,
     notifyOnFinishPrint: true,
     notifyOnFinishPrintError: true,
     notifyOnComment: true,
@@ -161,6 +163,18 @@ const DEFAULT_CONFIG = {
       lastMessage: ''
     },
     modelLikes: {
+      enabled: false,
+      windowStart: '08:00',
+      windowEnd: '12:00',
+      timezone: 'Europe/Madrid',
+      prioritizeFavorites: true,
+      dailyLimit: 1,
+      nextRunAt: '',
+      lastRunAt: '',
+      lastStatus: 'never',
+      lastMessage: ''
+    },
+    modelCollections: {
       enabled: false,
       windowStart: '08:00',
       windowEnd: '12:00',
@@ -574,10 +588,10 @@ export async function markDesignCommented(designId, comment = {}) {
     if (!design) return null;
 
     const now = new Date().toISOString();
-    design.commentCompleted = true;
+    design.commentCompleted = comment.actionState !== 'ambiguous';
     design.commentCompletedAt = design.commentCompletedAt || comment.completedAt || now;
     design.commentKind = comment.kind === 'image' ? 'image' : 'text';
-    design.commentActionState = comment.actionState === 'already_applied' ? 'already_applied' : 'published';
+    design.commentActionState = ['already_applied', 'ambiguous'].includes(comment.actionState) ? comment.actionState : 'published';
     design.commentLastAttemptAt = now;
     design.updatedAt = now;
 
@@ -843,9 +857,6 @@ export async function setDesignActionCompleted(designId, actionKey, completed) {
 function normalizeStoredConfig(stored) {
   const config = mergeConfig(DEFAULT_CONFIG, stored);
   delete config.auth;
-  delete config.tasks.modelCollections;
-  delete config.telegram.notifyOnModelCollection;
-  delete config.telegram.notifyOnModelCollectionError;
   const storedDownloadTask = config.tasks.modelDownloads;
   config.tasks.modelDownloads = Object.fromEntries(
     Object.keys(DEFAULT_CONFIG.tasks.modelDownloads).map((key) => [key, storedDownloadTask[key]])

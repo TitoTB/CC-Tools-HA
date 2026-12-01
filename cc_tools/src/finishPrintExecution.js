@@ -1,4 +1,7 @@
 import { withAutomationBrowser } from './browserManager.js';
+import { startApiPrint } from './apiPrint.js';
+import { apiPost } from './apiSession.js';
+import { apiRewardAfter } from './apiRewards.js';
 import {
   waitForAuthenticationHeaders,
   WORKBENCH_URL
@@ -121,7 +124,7 @@ export function parsePrintRecord(response) {
   };
 }
 
-export function executeVirtualPrint({
+export async function executeVirtualPrint({
   printerName,
   deviceId,
   deviceName,
@@ -140,6 +143,10 @@ export function executeVirtualPrint({
     throw executionError('FINISH_PRINT_GCODE_ID_REQUIRED', 'Actualiza los archivos G-code y vuelve a guardar la selección.');
   }
 
+  const api = await startApiPrint(buildPrintTaskPayload({ deviceName: normalizedDeviceName, gcodeId, fileName }), {
+    validateCheck: validatePrintCheck, validateTask: validatePrintTask, parseRecord: parsePrintRecord
+  });
+  if (api) return api;
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const observer = observeCrealityPage(page, 'finishPrint');
@@ -194,12 +201,22 @@ export function executeVirtualPrint({
   });
 }
 
-export function verifyVirtualPrint({ printId, gcodeId, rewardBefore, timezone = 'Europe/Madrid' }) {
+export async function verifyVirtualPrint({ printId, gcodeId, rewardBefore, timezone = 'Europe/Madrid' }) {
   const normalizedPrintId = String(printId || '').trim();
   if (!normalizedPrintId) {
     throw executionError('FINISH_PRINT_ID_REQUIRED', 'No se guardó el identificador de la impresión pendiente.');
   }
 
+  const api = await apiPost(PRINT_RECORD_DETAIL_PATH, { id: normalizedPrintId });
+  if (api.ok) {
+    const printRecord = parsePrintRecord({ code: 0, result: api.result });
+    const execution = { channel: 'api', label: 'API', fallbackUsed: false };
+    if (printRecord.failed) return { status: 'failed', printRecord, execution };
+    if (!printRecord.completed) return { status: 'printing', printRecord, execution };
+    if (!rewardBefore?.found) return { status: 'unverified', printRecord, execution, rewardVerification: { status: 'unverified', before: rewardBefore } };
+    const rewardVerification = await apiRewardAfter(FINISH_PRINT_INCENTIVE_TITLE, rewardBefore);
+    return { status: rewardVerification.status, printRecord, execution, rewardVerification };
+  }
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const observer = observeCrealityPage(page, 'finishPrintVerification');

@@ -36,6 +36,9 @@ import {
 } from './incentiveTasks.js';
 import { isOwnModel, normalizeModelOwnership, readModelOwnership } from './modelOwnership.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
+import { apiPost } from './apiSession.js';
+import { apiProgress, apiRewardAfter } from './apiRewards.js';
+import { discoverApiDesigns } from './apiDesignDiscovery.js';
 
 const CATALOG_URL = 'https://www.crealitycloud.com/es/model-category/3d-print-all';
 export const CATALOG_CATEGORIES = Object.freeze([
@@ -72,6 +75,54 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
   await cleanupTemporaryDownloads(cleanupAfterHours);
   const batchDir = path.join(tempDownloadsDir(), new Date().toISOString().replace(/[:.]/g, '-'));
   await fs.mkdir(batchDir, { recursive: true });
+
+  const apiPrevious = await readDesigns();
+  const apiDiscovery = await discoverApiDesigns({
+    limit: dailyLimit, ownUserId: options.ownUserId, categories: catalogCategories,
+    previous: apiPrevious, excluded: await readExcludedDesigns(),
+    favorites: selectPriorityDownloadCandidates(apiPrevious, taskConfig.prioritizeFavorites, options.ownUserId),
+    saveFiles: (urls, title) => persistSignedDownloads(urls, batchDir, title),
+    recordDesign: async (design) => (await appendDesign(design)).record,
+    quarantine: (design) => excludeModelCandidate(design, 'api_download_requires_review')
+  });
+  if (apiDiscovery.result) {
+    scheduleTemporaryCleanup(batchDir, cleanupAfterHours * 3600000);
+    return apiDiscovery.result;
+  }
+
+  if (dailyLimit === 1 && options.ownUserId) {
+    const previous = await readDesigns();
+    const excluded = buildSeenModels(await readExcludedDesigns());
+    const candidate = selectPriorityDownloadCandidates(previous, taskConfig.prioritizeFavorites, options.ownUserId)
+      .find((item) => /^[a-f0-9]{24}$/i.test(String(item.modelGroupId || '')) && item.indexedOnly === true && !item.downloadVerified && item.isPay === false && item.isCommercial === false && item.ownerUserId && String(item.ownerUserId) !== String(options.ownUserId) && !hasSeenModel(excluded, modelIdentity(item.url)));
+    if (candidate) {
+      const before = await apiProgress(DOWNLOAD_INCENTIVE_TITLE);
+      const files = before && !before.completed
+        ? await apiPost('/api/cxy/v3/model/fileListPage', { modelId: candidate.modelGroupId, page: 1, pageSize: 100 }) : null;
+      const list = files?.ok && Array.isArray(files.result?.list) ? files.result.list : [];
+      const ids = list.map((item) => item.id).filter((id) => /^[a-f0-9]{24}$/i.test(String(id || '')));
+      if (ids.length && ids.length === list.length && list.length < 100) {
+        const execution = { channel: 'api', label: 'API', fallbackUsed: false };
+        try {
+          const response = await apiPost('/api/cxy/v3/model/memberDownload', { modelId: candidate.modelGroupId, trailType: 2, fileIds: ids });
+          if (!response.ok) throw new Error(`Solicitud de descarga sin confirmar: ${response.reason}`);
+          const urls = response.result?.downloadUrls;
+          if (!Array.isArray(urls) || !urls.length || urls.some((item) => !item?.url)) throw new Error('Creality Cloud no devolvió todos los enlaces de descarga.');
+          const saved = await persistSignedDownloads(urls, batchDir, candidate.title);
+          const confirmed = await apiPost('/api/cxy/v3/model/downloadSuccess', { modelId: candidate.modelGroupId, status: 2 });
+          if (!confirmed.ok) throw new Error('Fichero guardado; confirmación de descarga incierta.');
+          const rewardVerification = await apiRewardAfter(DOWNLOAD_INCENTIVE_TITLE, before);
+          const { record } = await appendDesign({ ...candidate, indexedOnly: false, fileName: saved.name, fileSize: saved.size, downloadMethod: 'api', downloadVerified: true, rewardStatus: rewardVerification.status, rewardVerification });
+          scheduleTemporaryCleanup(batchDir, cleanupAfterHours * 3600000);
+          return { success: rewardVerification.status === 'credited', message: rewardVerification.status === 'credited' ? 'Diseño descargado por API. Recompensa acreditada.' : 'Diseño descargado por API; recompensa no confirmada.', screenshots: [], details: { execution, downloaded: [record], failures: [], rewardVerification } };
+        } catch (error) {
+          await excludeModelCandidate(candidate, 'api_download_requires_review');
+          scheduleTemporaryCleanup(batchDir, cleanupAfterHours * 3600000);
+          return { success: false, message: 'No se pudo confirmar toda la descarga por API. No se repetirá mediante el navegador en esta ejecución.', screenshots: [], details: { execution, downloaded: [], failures: [{ title: candidate.title, url: candidate.url, error: error.message }], rewardVerification: { status: 'unverified', before } } };
+        }
+      }
+    }
+  }
 
   const downloaded = [];
   const failures = [];
@@ -382,6 +433,9 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
       } finally {
         observer.stop();
       }
+    }).then((result) => ({ ...result, details: { ...result.details, execution: { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason } } })).catch((error) => {
+      error.execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason };
+      throw error;
     });
   } finally {
     scheduleTemporaryCleanup(batchDir, cleanupAfterHours * 60 * 60 * 1000);

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { withAutomationBrowser, withParallelSessionBrowser } from './browserManager.js';
 import {
   LIMIT_DEVICE_LIST_PATH,
@@ -7,6 +8,8 @@ import {
   parsePrinterResponse
 } from './finishPrintDiscovery.js';
 import { buildSelectDeviceUrl, parsePrintRecord } from './finishPrintExecution.js';
+import { apiPost } from './apiSession.js';
+import { tryApiPrinterControl } from './apiPrinterControl.js';
 
 const PRINT_RECORD_DETAIL_PATH = '/api/cxy/v3/print/record/detail';
 const PRINT_SET_STATE_PATH = '/api/cxy/v2/print/setState';
@@ -130,7 +133,31 @@ export function parsePrinterTelemetry(printer, attributesPayload, timeseriesPayl
   };
 }
 
-export function readPrinterStatuses(knownPrinters = []) {
+export async function readPrinterStatuses(knownPrinters = []) {
+  const list = await apiPost(LIMIT_DEVICE_LIST_PATH, {});
+  if (list.ok && Array.isArray(list.result?.limitList)) {
+    const statuses = [];
+    let complete = true;
+    for (const listed of list.result.limitList) {
+      const response = await apiPost('/api/rest/print/cluster/devices/getDeviceDetail', { dn: listed.deviceName });
+      const detail = response.result;
+      if (!response.ok || !Array.isArray(detail?.iotAttr) || !Array.isArray(detail?.iotTelemetry)) { complete = false; break; }
+      const [printer] = parsePrinterResponse({ code: 0, result: { limitList: [detail] } });
+      if (!printer) { complete = false; break; }
+      const attributes = recordsByKey(detail.iotAttr);
+      if (Number(detail.deviceState) === -1 || attributes.active === false) printer.connectionState = 0;
+      else if (attributes.active === true) printer.connectionState = 1;
+      const timeseries = Object.fromEntries(detail.iotTelemetry.filter((item) => item?.key).map((item) => [item.key, [{ value: item.value, ts: item.lastUpdateTs }]]));
+      const printId = String(attributes.printId || detail.latestPrintId || detail.givenPrintId || '');
+      let record = null;
+      if (printId && printer.connectionState !== 0 && !(printer.idleState === 0 && ![1, 5].includes(Number(attributes.state)))) {
+        const result = await apiPost(PRINT_RECORD_DETAIL_PATH, { id: printId });
+        if (result.ok) record = parsePrintRecord({ code: 0, result: result.result });
+      }
+      statuses.push({ ...parsePrinterTelemetry(printer, { result: detail.iotAttr }, { result: timeseries }, record), execution: { channel: 'api', label: 'API', fallbackUsed: false } });
+    }
+    if (complete) return statuses;
+  }
   return withPrinterSession(async ({ page, headers, printers }) => {
     const statuses = [];
     for (const printer of printers) {
@@ -140,8 +167,8 @@ export function readPrinterStatuses(knownPrinters = []) {
       }
       try {
         const [attributes, timeseries] = await Promise.all([
-          requestJson(page, `/api/rest/iotrouter/plugins/telemetry/${encodeURIComponent(printer.telemetryId)}/values/attributes`, null, headers, 'GET'),
-          requestJson(page, `/api/rest/iotrouter/${encodeURIComponent(printer.telemetryId)}/values/timeseries`, null, headers, 'GET')
+          requestApiFirstJson(page, `/api/rest/iotrouter/plugins/telemetry/${encodeURIComponent(printer.telemetryId)}/values/attributes`, null, headers, 'GET'),
+          requestApiFirstJson(page, `/api/rest/iotrouter/${encodeURIComponent(printer.telemetryId)}/values/timeseries`, null, headers, 'GET')
         ]);
         const attributeMap = recordsByKey(attributes?.result);
         const printId = String(attributeMap.printId || '').trim();
@@ -152,7 +179,7 @@ export function readPrinterStatuses(knownPrinters = []) {
           && ![1, 5].includes(telemetryState);
         let printRecord = null;
         if (printId && connectionState !== 0 && !inactive) {
-          const detail = await requestJson(page, PRINT_RECORD_DETAIL_PATH, { id: printId }, headers, 'POST')
+          const detail = await requestApiFirstJson(page, PRINT_RECORD_DETAIL_PATH, { id: printId }, headers, 'POST')
             .catch(() => null);
           if (detail?.code === 0 && detail.result) printRecord = parsePrintRecord(detail);
         }
@@ -171,11 +198,13 @@ export function readPrinterStatuses(knownPrinters = []) {
   }, knownPrinters, { parallel: true });
 }
 
-export function controlPrinter({ printerName, action, knownPrinters = [] }) {
+export async function controlPrinter({ printerName, action, knownPrinters = [] }) {
   const normalizedName = String(printerName || '').trim();
   if (!['pause', 'resume', 'stop'].includes(action)) {
     throw statusError('FINISH_PRINT_CONTROL_INVALID', 'La orden solicitada no es válida.');
   }
+  const api = await tryApiPrinterControl(normalizedName, action, parsePrinterResponse);
+  if (api) return { ...api, stateBeforeLabel: printerStateLabel(api.stateBefore) };
   return withPrinterSession(async ({ page, headers, printers }) => {
     const printer = printers.find((item) => item.name === normalizedName);
     if (!printer?.telemetryId) {
@@ -459,6 +488,47 @@ async function requestJson(page, path, body, headers, method) {
     return JSON.parse(response.text || '{}');
   } catch {
     throw statusError('FINISH_PRINT_STATUS_INVALID_RESPONSE', 'Creality Cloud devolvió una respuesta no válida.');
+  }
+}
+
+async function requestApiJson(path, body, headers, method) {
+  const allowedHeaders = Object.fromEntries(Object.entries(headers || {}).filter(([name]) =>
+    /^__cxy_(?:token|uid|session|duid|app_id|app_ver|platform|os_ver|brand|app_ch|timezone|os_lang)_$/i.test(name)
+  ));
+  if (!hasCrealityAuthentication(allowedHeaders)) {
+    throw statusError('FINISH_PRINT_API_AUTH_MISSING', 'No hay credenciales API de Creality Cloud en la sesión actual.');
+  }
+  let response;
+  try {
+    response = await fetch(`https://api.crealitycloud.com${path}`, {
+      method,
+      headers: {
+        ...allowedHeaders,
+        '__cxy_requestid_': crypto.randomUUID(),
+        ...(body === null ? {} : { 'content-type': 'application/json; charset=utf-8' })
+      },
+      body: body === null ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+  } catch (error) {
+    throw statusError('FINISH_PRINT_API_NETWORK_FAILURE', `No se pudo consultar la API de Creality Cloud: ${error?.message || String(error)}`);
+  }
+  if (!response.ok) throw statusError('FINISH_PRINT_API_HTTP_ERROR', `Creality Cloud respondió con HTTP ${response.status}.`);
+  let payload;
+  try { payload = await response.json(); }
+  catch { throw statusError('FINISH_PRINT_API_INVALID_RESPONSE', 'La API de Creality Cloud devolvió una respuesta no válida.'); }
+  if (payload?.code !== 0) {
+    throw statusError(payload?.code === 4 ? 'LOGIN_REQUIRED' : 'FINISH_PRINT_API_REJECTED', payload?.msg || 'Creality Cloud rechazó la consulta API.');
+  }
+  return payload;
+}
+
+async function requestApiFirstJson(page, path, body, headers, method) {
+  try {
+    return await requestApiJson(path, body, headers, method);
+  } catch (apiError) {
+    if (apiError?.code === 'LOGIN_REQUIRED') throw apiError;
+    return requestJson(page, path, body, headers, method);
   }
 }
 

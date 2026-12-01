@@ -11,7 +11,11 @@ function fixture() {
   const scope = vm.createContext({ process, path, console, setTimeout, clearTimeout,
     browserSessionDir: () => '/data/browser-session',
     normalizeCaughtError: error => error,
-    confirmAuthenticatedSession: async () => {},
+    confirmAuthenticatedSession: async () => ({ authenticated: true }),
+    apiPost: async () => ({ ok: false, reason: 'NO_SESSION' }),
+    readConfig: async () => ({ crealitySession: { autoLoginEnabled: false }, crealityProfile: { userId: '123' } }),
+    recoverApiSession: async () => ({ authenticated: false, reason: 'AUTO_LOGIN_DISABLED' }),
+    captureRememberedApiAccount: async () => false,
     launchExternalChromium: async (profile, options) => {
       const context = new EventEmitter();
       context.browser = () => ({ version: () => 'fixture' });
@@ -49,6 +53,18 @@ test('automatización, recuperación y acceso manual usan el mismo perfil extern
     assert.equal(launch.options.headless, false);
     assert.equal(launch.context.closed, true);
   }
+});
+
+test('una sesión API válida evita abrir Chromium para comprobar o recuperar el acceso', async () => {
+  const { scope, launches } = fixture();
+  scope.apiPost = async () => ({ ok: true, result: { profileUserInfo: { base: { userId: '123' } } } });
+  const checked = await scope.verifyPersistedSession();
+  assert.equal(checked.channel, 'api');
+  assert.equal(checked.authenticated, true);
+  const recovered = await scope.attemptRememberedSessionLogin({ expectedUserId: '123' });
+  assert.equal(recovered.channel, 'api');
+  assert.equal(recovered.userId, '123');
+  assert.equal(launches.length, 0);
 });
 
 test('el reinicio de una descarga cierra el proceso anterior y conserva su directorio', async () => {

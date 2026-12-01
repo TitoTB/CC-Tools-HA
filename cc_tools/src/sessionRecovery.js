@@ -27,7 +27,7 @@ export async function attemptAutomaticSessionRecovery(config, options = {}) {
       expectedUserId: config.crealityProfile?.userId || ''
     });
     if (automatic.authenticated) {
-      markAutomaticLoginAttempt(config, 'success', 'Sesión recordada restablecida.', now);
+      markAutomaticLoginAttempt(config, 'success', automatic.channel === 'api' ? 'Sesión recordada restablecida por API.' : 'Sesión recordada restablecida mediante navegador.', now);
       resumeAfterAuthenticatedLogin(config, null, new Date(automatic.checkedAt || Date.now()));
       await writeConfig(config);
       return { ...automatic, attempted: true, recovered: true };

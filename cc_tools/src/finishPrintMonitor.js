@@ -153,6 +153,7 @@ export async function checkPendingFinishPrint() {
         printerName: current.printerName || '',
         printRecord: result.printRecord,
         rewardVerification: result.rewardVerification,
+        execution: result.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: true },
         removedFromAutomaticSelection: !credited
       }
     });

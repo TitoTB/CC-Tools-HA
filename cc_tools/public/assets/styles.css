@@ -3168,7 +3168,8 @@ textarea {
   margin: 0;
 }
 
-#likes-config-modal .likes-schedule-grid {
+#likes-config-modal .likes-schedule-grid,
+#collections-config-modal .likes-schedule-grid {
   margin: 30px 0 32px;
 }
 
@@ -3240,7 +3241,8 @@ textarea {
 #models-config-modal .models-favorites-priority,
 #comments-config-modal .comments-favorites-priority,
 #boosts-config-modal .boosts-favorites-only,
-#likes-config-modal .likes-favorites-priority {
+#likes-config-modal .likes-favorites-priority,
+#collections-config-modal .likes-favorites-priority {
   margin: 24px 0 16px;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -3254,6 +3256,25 @@ textarea {
   text-underline-offset: 2px;
 }
 
+#collections-config-modal .panel-heading {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+#collections-config-modal .panel-heading > div {
+  min-width: 0;
+  flex: 1;
+}
+
+#collections-config-modal .panel-heading h2 {
+  font-size: clamp(1.15rem, 4.5vw, 1.5rem);
+}
+
+#close-collections-config {
+  flex: 0 0 auto;
+}
+
 .inline-settings-link:hover {
   color: var(--text);
 }
@@ -3262,7 +3283,8 @@ textarea {
   margin-top: 0;
 }
 
-#likes-config-modal .likes-favorites-priority + .likes-schedule-grid {
+#likes-config-modal .likes-favorites-priority + .likes-schedule-grid,
+#collections-config-modal .likes-favorites-priority + .likes-schedule-grid {
   margin-top: 0;
 }
 
@@ -3621,6 +3643,12 @@ textarea {
   margin: 7px 0 0;
 }
 
+.run-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.run-indicators { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.run-indicators span { border: 1px solid #606b70; border-radius: 12px; padding: 3px 8px; color: #d5dcdd; font-size: 11px; }
+.run-indicators span.is-positive { color: #6fe59b; border-color: #32b765; background: rgba(32, 191, 85, 0.12); }
+.run-indicators span.is-browser { color: #ffc078; border-color: #e99535; background: rgba(233, 149, 53, 0.12); }
+.run-indicators span.is-negative { color: #ff929a; border-color: #e45261; background: rgba(228, 82, 97, 0.12); }
 .run-details {
   display: grid;
   gap: 5px;

@@ -17,9 +17,14 @@ export function parseFavoriteProfileUrl(value) {
   const allowedHost = url.hostname === 'crealitycloud.com' || url.hostname === 'www.crealitycloud.com';
   if (url.protocol !== 'https:' || !allowedHost) return null;
 
-  const match = url.pathname.match(/^\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?user\/(\d+)(?:\/|$)/);
+  const match = url.pathname.match(/^\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?user\/(\d+|@[A-Za-z0-9_.-]+)(?:\/|$)/);
   if (!match) return null;
 
+  if (match[1].startsWith('@')) return {
+    userId: '',
+    handle: match[1],
+    profileUrl: `https://www.crealitycloud.com/es/user/${match[1]}`
+  };
   const userId = match[1];
   return {
     userId,
@@ -50,7 +55,7 @@ export function normalizeFavoriteProfiles(profiles = []) {
 
   for (const profile of Array.isArray(profiles) ? profiles : []) {
     const parsed = parseFavoriteProfileUrl(profile?.profileUrl || `https://www.crealitycloud.com/es/user/${profile?.userId || ''}`);
-    if (!parsed || seen.has(parsed.userId)) continue;
+    if (!parsed?.userId || seen.has(parsed.userId)) continue;
     seen.add(parsed.userId);
     const indexedModelCount = Math.max(0, Math.floor(Number(profile?.indexedModelCount) || 0));
     const indexStatus = normalizeIndexStatus(profile?.indexStatus);

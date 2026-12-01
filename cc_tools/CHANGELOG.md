@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.49
+
+- Adopta API-first para las tareas y consultas de Creality Cloud; mantiene el navegador como respaldo cuando corresponde y para accesos o verificaciones interactivas.
+- Añade «Añadir a la colección» con ejecución manual y programación, prioridad de autores favoritos, columna/filtro de colección y notificaciones independientes. Registra diseños ya guardados fuera de CC Tools y continúa con otro.
+- Recupera la sesión mediante OAuth por API utilizando la cuenta recordada cuando está habilitado el inicio automático, con comprobación posterior de identidad y respaldo del navegador.
+- Consulta por API perfil, puntos, historial, pedidos, catálogo, favoritos, impresoras, biblioteca G-code y progreso de recompensas.
+- Ejecuta por API check-in, descargas, me gusta, comentarios con imagen, boost/lotería, envío y seguimiento de impresiones, pausa/reanudación/detención y canje de objetivos compatibles.
+- Registra por separado el canal de ejecución, la acción realizada y la recompensa confirmada. Conserva los premios de lotería, incluidos puntos y almacenamiento.
+- Evita repetir automáticamente publicaciones, impresiones o canjes de resultado incierto. Los intentos de impresión y canje se conservan en `/data` para su revisión.
+- Conserva el identificador, puerto, configuración y datos de la instalación estable. La actualización procede de la copia experimental probada por el mantenedor; las pruebas automatizadas de canje no consumen puntos reales.
+
 ## 1.0.48
 
 - Ejecuta Chromium como proceso visible independiente y conecta Playwright mediante CDP, conservando el perfil persistente entre tareas y accesos manuales.

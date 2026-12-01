@@ -3,10 +3,12 @@ import path from 'path';
 import { chromium } from 'playwright';
 import { launchExternalChromium } from './externalChromium.js';
 import { installCookieConsentHandling } from './cookieConsent.js';
-import { browserSessionDir } from './storage.js';
+import { browserSessionDir, readConfig } from './storage.js';
 import { inspectCrealityPage, inspectCrealityPageWithChallengeRecovery, normalizeCaughtError, observeCrealityPage } from './crealityDiagnostics.js';
 import { isNavigationTimeout, navigateToCrealityPage } from './crealityNavigation.js';
 import { confirmAuthenticatedSession } from './sessionMonitor.js';
+import { rememberApiSession, clearApiSession, apiPost } from './apiSession.js';
+import { captureRememberedApiAccount, recoverApiSession } from './apiSessionRecovery.js';
 
 const PROFILE_LOCK_FILES = ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lock'];
 const SESSION_CHECK_URL = 'https://www.crealitycloud.com/es/workbench-beta/?type=1';
@@ -127,6 +129,14 @@ export async function closeInteractiveBrowser() {
 }
 
 export async function verifyPersistedSession() {
+  if (activeMode !== 'interactive') {
+    const response = await apiPost(SESSION_PROFILE_API_PATH, {});
+    if (response.ok && profileSessionState({ code: 0, result: response.result }, 200) === 'authenticated') {
+      const session = await confirmAuthenticatedSession();
+      return { checked: true, ...session, authenticated: true, channel: 'api' };
+    }
+    if (response.reason === 'LOGIN_REQUIRED') throw browserError('LOGIN_REQUIRED', 'La sesión de Creality Cloud ha caducado.', true);
+  }
   if (activeMode === 'automation') {
     throw browserError('BROWSER_BUSY', 'Ya hay otra operación utilizando el navegador.', false);
   }
@@ -185,6 +195,21 @@ export async function verifyPersistedChallenge(challengeUrl = '') {
 
 export async function attemptRememberedSessionLogin(options = {}) {
   const expectedUserId = String(options.expectedUserId || '').trim();
+  if (activeMode !== 'interactive') {
+    const response = await apiPost(SESSION_PROFILE_API_PATH, {});
+    const payload = { code: 0, result: response.result };
+    const userId = profileSessionUserId(payload);
+    if (response.ok && profileSessionState(payload, 200) === 'authenticated' && (!expectedUserId || userId === expectedUserId)) {
+      const session = await confirmAuthenticatedSession();
+      return { attempted: true, ...session, authenticated: true, channel: 'api', userId };
+    }
+    const config = await readConfig();
+    const automatic = await recoverApiSession({ enabled: config.crealitySession?.autoLoginEnabled === true, expectedUserId: expectedUserId || config.crealityProfile?.userId || '' });
+    if (automatic.authenticated) {
+      const session = await confirmAuthenticatedSession();
+      return { ...automatic, ...session };
+    }
+  }
   if (activeMode) {
     return {
       attempted: false,
@@ -455,11 +480,28 @@ async function closeActiveContext() {
   activeMode = 'closing';
   activeBrowserVersion = '';
   // Do not let another task recover or open this profile until Chromium exits.
-  closingContext = Promise.resolve().then(() => context.close()).catch(() => {}).finally(() => {
+  closingContext = Promise.resolve().then(async () => {
+    // Capture while Chromium is alive; API recovery can then run after a restart.
+    await captureApiAccountFromBrowser(context).catch(() => {});
+    await context.close();
+  }).catch(() => {}).finally(() => {
     closingContext = null;
     activeMode = '';
   });
   return closingContext;
+}
+
+async function captureApiAccountFromBrowser(context) {
+  const config = await readConfig();
+  const enabled = config.crealitySession?.autoLoginEnabled === true;
+  let timer;
+  let state = null;
+  if (enabled) {
+    try {
+      state = await Promise.race([context.storageState(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Account snapshot timed out')), 3000); })]);
+    } finally { clearTimeout(timer); }
+  }
+  await captureRememberedApiAccount(state, enabled, config.crealityProfile?.userId || '');
 }
 
 async function assertAuthenticatedSession(context, preferredPage = null) {
@@ -493,7 +535,13 @@ async function assertAuthenticatedSession(context, preferredPage = null) {
       const payload = await profileResponse.json().catch(() => null);
       profileState = profileSessionState(payload, profileResponse.status());
       userId = profileSessionUserId(payload);
+      if (profileState === 'authenticated') {
+        const requestHeaders = await profileResponse.request().allHeaders().catch(() => ({}));
+        rememberApiSession(requestHeaders);
+        await captureApiAccountFromBrowser(context).catch(() => {});
+      }
       if (profileState === 'logged_out') {
+        clearApiSession();
         const diagnostic = {
           code: 'LOGIN_REQUIRED',
           category: 'session',

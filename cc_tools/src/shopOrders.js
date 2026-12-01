@@ -1,4 +1,5 @@
 import { withParallelSessionBrowser } from './browserManager.js';
+import { apiPost } from './apiSession.js';
 
 export const CREALITY_SHOP_ORDERS_URL = 'https://www.crealitycloud.com/es/shop-center/orders';
 const SHOP_ORDERS_ENDPOINT = '/api/rest/lottery/goodsCxy/clientOrders';
@@ -7,6 +8,25 @@ const PAGE_SIZE = 10;
 const MAX_PAGES = 50;
 
 export async function readShopOrders() {
+  const apiOrders = [];
+  let apiComplete = false;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const response = await apiPost(SHOP_ORDERS_ENDPOINT, { page, pageSize: PAGE_SIZE });
+    if (!response.ok || !Array.isArray(response.result?.list)) break;
+    for (const item of response.result.list) {
+      const order = normalizeShopOrder(item);
+      if (!order) continue;
+      if (order.statusKind === 'available' && order.orderNumber) {
+        const use = await apiPost(SHOP_ORDER_USE_ENDPOINT, { orderNo: order.orderNumber, trace: { utm_source: 'creality_cloud', utm_medium: 'eshop' } });
+        if (use.ok) order.useUrl = normalizeOrderUseUrl(use.result?.link) || order.useUrl;
+      }
+      apiOrders.push(order);
+    }
+    if (response.result.list.length < PAGE_SIZE) { apiComplete = true; break; }
+    const total = Number(response.result.totalCount ?? response.result.count);
+    if (Number.isFinite(total) && page * PAGE_SIZE >= total) { apiComplete = true; break; }
+  }
+  if (apiComplete) return [...new Map(apiOrders.map((item) => [item.id, item])).values()];
   return withParallelSessionBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const session = await openOrdersSession(page);

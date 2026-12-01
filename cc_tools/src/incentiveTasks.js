@@ -1,11 +1,24 @@
 import { inspectCrealityPage } from './crealityDiagnostics.js';
 import { isNavigationTimeout, navigateToCrealityPage } from './crealityNavigation.js';
-import { parsePointsTotal, readPointsSummary } from './pointsCounter.js';
+import { parsePointsTotal, readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
+import { apiPost } from './apiSession.js';
 
 export const INCENTIVE_POINTS_URL = 'https://www.crealitycloud.com/es/incentive-points?thirdType=earn-points';
 const TASK_RESPONSE_URL = 'https://www.crealitycloud.com/api/cxy/v2/task/taskResponse';
 
 export async function readIncentiveProgress(page, observer, title, options = {}) {
+  {
+    const response = await apiPost('/api/cxy/v2/task/taskResponse', { page: 1, pageSize: 100, rewardType: 1 });
+    if (response.ok) {
+      const match = findIncentiveTaskRecord(response.result, title);
+      const progress = progressFromIncentiveTaskRecord(match?.record, title, { taskId: match?.taskId, source: 'direct-api' });
+      if (progress) {
+        if (options.includePoints === false) return { ...progress, availableTasks: [] };
+        const pointsSummary = await readApiPointsSummary({ timezone: options.timezone });
+        if (pointsSummary) return { ...progress, availableTasks: [], pointsSummary };
+      }
+    }
+  }
   const taskContext = captureTaskContext(page);
   let navigationError = null;
   try {

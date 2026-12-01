@@ -1,4 +1,6 @@
 import { withAutomationBrowser, withParallelSessionBrowser } from './browserManager.js';
+import { apiPost } from './apiSession.js';
+import { tryApiShopRedemption } from './apiShopRedemption.js';
 
 export const CREALITY_SHOP_URL = 'https://www.crealitycloud.com/es/shop-center/eshop';
 const SHOP_LIST_ENDPOINT = '/api/rest/lottery/eshop/goods/list';
@@ -8,6 +10,19 @@ const PAGE_SIZE = 12;
 const BUY_ENDPOINTS = ['/api/rest/lottery/goods/buy', '/api/cxy/v2/goods/buy'];
 
 export async function readShopCatalog(region = 'ES') {
+  const apiProducts = [];
+  let complete = false;
+  for (let page = 1; page <= 20; page++) {
+    const response = await apiPost(SHOP_LIST_ENDPOINT, catalogPayload(page, region));
+    if (!response.ok || !Array.isArray(response.result?.list)) break;
+    apiProducts.push(...response.result.list.map(normalizeProduct).filter(Boolean));
+    const total = Number(response.result.totalCount ?? response.result.count);
+    if (response.result.list.length < PAGE_SIZE || (Number.isFinite(total) && page * PAGE_SIZE >= total)) { complete = true; break; }
+  }
+  if (complete) {
+    const regions = await apiPost(SHOP_REGIONS_ENDPOINT, {});
+    if (regions.ok && Array.isArray(regions.result)) return { products: apiProducts.sort((left, right) => left.points - right.points || left.name.localeCompare(right.name, 'es')), regions: normalizeRegions(regions.result), channel: 'api' };
+  }
   return withParallelSessionBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const session = await openShopSession(page);
@@ -22,6 +37,8 @@ export async function readShopCatalog(region = 'ES') {
 }
 
 export async function redeemShopGoal(goal) {
+  const apiResult = await tryApiShopRedemption(goal, { normalizeProduct });
+  if (apiResult) return apiResult;
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     let session = await openShopSession(page);
@@ -61,6 +78,7 @@ export async function redeemShopGoal(goal) {
     const remainingPoints = Number(after?.userKwBeans);
     return {
       success: true,
+      execution: { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: true },
       orderNumber,
       product,
       availablePoints,
@@ -229,6 +247,7 @@ function catalogPayload(page, site = 'ES') {
 
 export function normalizeShopRegion(value) {
   const region = String(value || 'ES').trim();
+  if (region.toLowerCase() === 'global') return 'Global';
   return /^[A-Za-z]{2,6}$/.test(region) ? region.toUpperCase() : 'ES';
 }
 
