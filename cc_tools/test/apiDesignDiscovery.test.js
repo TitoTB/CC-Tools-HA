@@ -50,3 +50,34 @@ test('registra una descarga anterior y continúa con otro diseño sin repetirla'
     assert.equal(response.result.details.downloaded.length, 1);
   } finally { globalThis.fetch = originalFetch; clearApiSession(); }
 });
+
+test('descubre por API dentro de Impresoras 3D cuando el modelo pertenece a una subcategoría', async () => {
+  const originalFetch = globalThis.fetch;
+  const paths = [], downloads = [];
+  const inside = { id: '000000000000000000000011', userId: 'other', urlAlias: 'printer-accessory', categoryId: '1904', categoryName: 'Accesorios de impresora 3D' };
+  const outside = { id: '000000000000000000000012', userId: 'other', urlAlias: 'toy', categoryId: '6007', categoryName: 'Otro' };
+  let taskReads = 0;
+  try {
+    rememberApiSession({ __cxy_token_: 'test-only', __cxy_uid_: 'self' });
+    globalThis.fetch = async (url, options) => {
+      const endpoint = new URL(url).pathname;
+      paths.push(endpoint);
+      const body = JSON.parse(options.body);
+      let result = {};
+      if (endpoint.endsWith('taskResponse')) result = [{ taskName: 'Download Models', taskId: 49, doneTimes: taskReads++ ? 1 : 0, validTimes: 30 }];
+      else if (endpoint.endsWith('categoryList')) result = { list: [{ id: 1731, name: 'Impresoras 3D', en_name: '3D Printers', children: [{ id: 1904, name: 'Accesorios de impresora 3D' }] }] };
+      else if (endpoint.endsWith('recommendv4')) result = { list: [outside, inside] };
+      else if (endpoint.endsWith('listUsed')) result = { list: [], count: 0 };
+      else if (endpoint.endsWith('fileListPage')) { assert.equal(body.modelId, inside.id); result = { list: [{ id: '000000000000000000000013' }] }; }
+      else if (endpoint.endsWith('memberDownload')) { downloads.push(body.modelId); result = { downloadUrls: [{ url: 'https://example.test/fixture.stl' }] }; }
+      return { ok: true, json: async () => ({ code: 0, result }) };
+    };
+    const response = await discoverApiDesigns({ limit: 1, ownUserId: 'self', categories: ['Impresoras 3D'], previous: [], excluded: [],
+      saveFiles: async () => ({ name: 'test.stl', size: 10 }), recordDesign: async (design) => design, quarantine: () => assert.fail('No debe excluir') });
+    assert.equal(response.result.success, true);
+    assert.equal(response.result.details.execution.channel, 'api');
+    assert.equal(response.result.details.downloaded[0].category, 'Impresoras 3D');
+    assert.deepEqual(downloads, [inside.id]);
+    assert.ok(paths.some((path) => path.endsWith('categoryList')));
+  } finally { globalThis.fetch = originalFetch; clearApiSession(); }
+});

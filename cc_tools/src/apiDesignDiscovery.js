@@ -1,6 +1,7 @@
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { modelSlugFromUrl } from './modelIdentity.js';
+import { readCatalogCategoryFilter, catalogCategoryForModel } from './catalogCategories.js';
 
 export async function discoverApiDesigns({ limit, ownUserId, categories, previous, excluded, favorites = [], saveFiles, recordDesign, quarantine }) {
   if (!ownUserId) return { fallbackReason: 'API_OWNER_UNKNOWN' };
@@ -8,6 +9,8 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   const before = await apiProgress('Download Models');
   if (!before) return { fallbackReason: 'API_TASK_PROGRESS_UNAVAILABLE' };
   if (before.completed) return { result: { success: true, skipped: true, message: 'La recompensa diaria de descargas ya estaba completada.', screenshots: [], details: { execution, downloaded: [], rewardVerification: { status: 'already_completed', before, after: before } } } };
+  const categoryFilter = await readCatalogCategoryFilter(categories);
+  if (categories.length && !categoryFilter) return { fallbackReason: 'API_CATALOG_CATEGORIES_UNAVAILABLE' };
   const response = await apiPost('/api/cxy/v3/model/recommendv4', { limit: 100, isFree: true });
   if (!response.ok || !Array.isArray(response.result?.list)) return { fallbackReason: `API_CATALOG_${response.reason || 'INVALID'}` };
   const seenIds = new Set(previous.filter((item) => item.indexedOnly !== true).map((item) => String(item.modelGroupId || '')));
@@ -39,7 +42,7 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   for (const favorite of pendingFavorites) {
     const model = ordered.models.find((item) => matchesFavorite(item, favorite));
     if (!model?.userInfo?.userId && !model?.userId) return { fallbackReason: 'API_FAVORITE_OWNER_UNKNOWN' };
-    if (categories.length && !model?.category?.name && !model?.categoryName) return { fallbackReason: 'API_FAVORITE_CATEGORY_UNKNOWN' };
+    if (categories.length && !model?.categoryId && !model?.category?.id && !model?.categories?.length && !model?.category?.name && !model?.categoryName) return { fallbackReason: 'API_FAVORITE_CATEGORY_UNKNOWN' };
   }
   const downloaded = [];
   let lastReward = null;
@@ -47,9 +50,9 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
     const model = item.model || item;
     const id = String(model.id || '');
     const owner = String(model.userInfo?.userId || model.userId || '');
-    const category = String(model.category?.name || model.categoryName || '');
+    const category = categoryFilter ? catalogCategoryForModel(model, categoryFilter) : String(model.category?.name || model.categoryName || '');
     if (!/^[a-f0-9]{24}$/i.test(id) || !owner || owner === String(ownUserId) || model.isPay || model.isCommercial || seenIds.has(id)) continue;
-    if (categories.length && !categories.includes(category)) continue;
+    if (categories.length && !category) continue;
     const alias = String(model.urlAlias || id);
     const url = `https://www.crealitycloud.com/es/model-detail/${encodeURIComponent(alias)}`;
     if (seenUrls.has(url)) continue;
