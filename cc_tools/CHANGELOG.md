@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.50
+
+- Corrige el descubrimiento de diseños al seleccionar categorías como «Impresoras 3D»: obtiene la jerarquía del catálogo por API y filtra por identificadores de categoría y descendientes, sin comparar el nombre de una subcategoría con el de su categoría principal.
+- Evita descartar candidatos válidos por diferencias de idioma o etiquetas y mantiene el filtro seleccionado cuando recurre al respaldo.
+- El navegador abre directamente la ruta de la categoría, sin depender de un clic en su texto traducido, y rechaza redirecciones a otra categoría.
+- Añade pruebas de filtrado API por subcategoría y navegación de respaldo con título en otro idioma. Batería completa: 382 pruebas superadas.
+
 ## 1.0.49
 
 - Adopta API-first para las tareas y consultas de Creality Cloud; mantiene el navegador como respaldo cuando corresponde y para accesos o verificaciones interactivas.

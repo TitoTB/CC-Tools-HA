@@ -39,6 +39,7 @@ import { selectFavoriteCandidates } from './favoriteModelIndex.js';
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { discoverApiDesigns } from './apiDesignDiscovery.js';
+import { catalogCategoryUrl } from './catalogCategories.js';
 
 const CATALOG_URL = 'https://www.crealitycloud.com/es/model-category/3d-print-all';
 export const CATALOG_CATEGORIES = Object.freeze([
@@ -90,7 +91,7 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
     return apiDiscovery.result;
   }
 
-  if (dailyLimit === 1 && options.ownUserId) {
+  if (dailyLimit === 1 && options.ownUserId && !catalogCategories.length) {
     const previous = await readDesigns();
     const excluded = buildSeenModels(await readExcludedDesigns());
     const candidate = selectPriorityDownloadCandidates(previous, taskConfig.prioritizeFavorites, options.ownUserId)
@@ -477,13 +478,15 @@ async function collectCandidateModels(page, seenModels, desiredCount, observer, 
   return { candidates: shuffle(Array.from(found.values())), stats };
 }
 
-async function openCatalogCategory(page, observer, categoryName = '') {
-  await page.goto(CATALOG_URL, { waitUntil: 'domcontentloaded' });
+export async function openCatalogCategory(page, observer, categoryName = '') {
+  const target = catalogCategoryUrl(categoryName);
+  if (!target) throw taskError('CATALOG_CATEGORY_NOT_FOUND', 'catalog', `No se reconoce la categoría "${categoryName}" del catálogo.`);
+  await page.goto(target, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(3500);
 
   const diagnostic = await inspectCrealityPageWithChallengeRecovery(page, observer, {
     requireBody: true,
-    challengeTargetUrl: CATALOG_URL
+    challengeTargetUrl: target
   });
   if (diagnostic) {
     const screenshot = await captureDiagnosticScreenshot(page, 'model-catalog', diagnostic.code);
@@ -491,15 +494,7 @@ async function openCatalogCategory(page, observer, categoryName = '') {
   }
   if (!categoryName) return;
 
-  const matches = page.getByText(categoryName, { exact: true });
-  let selected = false;
-  for (let index = 0; index < await matches.count(); index += 1) {
-    const category = matches.nth(index);
-    if (!(await category.isVisible().catch(() => false))) continue;
-    selected = await category.click({ timeout: 8000 }).then(() => true).catch(() => false);
-    if (selected) break;
-  }
-  if (!selected) {
+  if (new URL(page.url()).pathname.replace(/\/$/, '') !== new URL(target).pathname) {
     throw taskError(
       'CATALOG_CATEGORY_NOT_FOUND',
       'catalog',
