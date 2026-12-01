@@ -118,8 +118,9 @@ export async function readPointsSummary(page, {
   }
 }
 
-export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHistory = false, now = new Date() } = {}, post = apiPost) {
-  const profile = await post('/api/cxy/v3/user/getInfo', {});
+export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHistory = false, now = new Date(), signal } = {}, post = apiPost) {
+  if (signal?.aborted) return null;
+  const profile = await post('/api/cxy/v3/user/getInfo', {}, { signal });
   const total = profile.result?.walletUserInfo?.kwbeans;
   if (!profile.ok || typeof total !== 'number' || !Number.isFinite(total)) return null;
   const today = localDateKey(now, timezone);
@@ -128,7 +129,9 @@ export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHis
   let readEnough = false;
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   for (let page = 1; page <= FULL_HISTORY_MAX_READS; page++) {
-    const response = await post('/api/cxy/v2/kwbeans/recordListPage', { page, pageSize: 100, fromTypes: [] });
+    if (signal?.aborted) return null;
+    const response = await post('/api/cxy/v2/kwbeans/recordListPage', { page, pageSize: 100, fromTypes: [] }, { signal });
+    if (signal?.aborted) return null;
     if (!response.ok || !Array.isArray(response.result?.list)) return null;
     const list = response.result.list;
     for (const record of list) {
@@ -139,7 +142,8 @@ export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHis
       const parts = Object.fromEntries(formatter.formatToParts(new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)).map((part) => [part.type, part.value]));
       const date = `${parts.year}-${parts.month}-${parts.day}`;
       const sourceType = pointTransactionSourceLabel(record.fromDesc || record.remark || '');
-      transactions.push({ date, time: `${parts.hour}:${parts.minute}:${parts.second}`, amount: record.isDeduct ? -Math.abs(amount) : Math.abs(amount), type: classifyPointTask(sourceType), sourceType });
+      const id = pointTransactionId(record.id ?? record.recordId);
+      transactions.push({ ...(id ? { id } : {}), date, time: `${parts.hour}:${parts.minute}:${parts.second}`, amount: record.isDeduct ? -Math.abs(amount) : Math.abs(amount), type: classifyPointTask(sourceType), sourceType });
       if (date < today) readEnough = true;
     }
     const count = Number(response.result.count);
@@ -150,7 +154,28 @@ export async function readApiPointsSummary({ timezone = 'Europe/Madrid', fullHis
   if (!fullHistory && !complete && !readEnough) return null;
   const merged = mergePointTransactions([], transactions);
   const earned = merged.filter((item) => item.date === today && item.amount > 0);
-  return { status: 'current', total, earnedToday: earned.reduce((sum, item) => sum + item.amount, 0), transactionCount: earned.length, transactions: merged, date: today, updatedAt: now.toISOString(), historyComplete: complete, channel: 'api' };
+  const printRewards = {
+    source: 'api-history', date: today, timezone, updatedAt: now.toISOString(),
+    count: earned.filter(isPrintRewardTransaction).length
+  };
+  return { status: 'current', total, earnedToday: earned.reduce((sum, item) => sum + item.amount, 0), transactionCount: earned.length, transactions: merged, date: today, updatedAt: now.toISOString(), historyComplete: complete, channel: 'api', printRewards };
+}
+
+function isPrintRewardTransaction(transaction) {
+  const source = normalizePointTaskLabel(transaction.sourceType)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return /^(?:finish a print|complete a print|completar (?:una )?impresion|finalizar (?:una )?impresion|enviar una impresion)$/.test(source);
+}
+
+export function dailyPrintRewardCount(points = {}, { timezone = 'Europe/Madrid', now = new Date() } = {}, fallback = 0) {
+  const rewards = points.printRewards;
+  if (rewards?.source === 'api-history'
+    && rewards.date === localDateKey(now, timezone)
+    && rewards.timezone === timezone
+    && Number.isInteger(rewards.count) && rewards.count >= 0) {
+    return rewards.count;
+  }
+  return Math.max(0, Number(fallback) || 0);
 }
 
 async function scrollPointsPage(page) {
@@ -204,6 +229,9 @@ export function mergePointsState(current = {}, snapshot = {}, { replaceTransacti
     previousDayTotal = Math.max(0, snapshot.total - snapshotEarned);
     balanceIncrease = snapshotEarned;
   }
+  const printRewards = snapshot.channel === 'api' && snapshot.printRewards
+    ? snapshot.printRewards
+    : current.printRewards;
 
   return {
     total: snapshot.total,
@@ -216,6 +244,7 @@ export function mergePointsState(current = {}, snapshot = {}, { replaceTransacti
     checkedAt: snapshot.updatedAt,
     status: 'current',
     historyComplete: snapshot.historyComplete === true || current.historyComplete === true,
+    ...(printRewards ? { printRewards } : {}),
     error: ''
   };
 }
@@ -275,6 +304,7 @@ function normalizeTransactionDate(value) {
 
 export function mergePointTransactions(current = [], incoming = []) {
   const merged = new Map();
+  const identifiedKeys = new Set();
   const structuredBases = new Set();
   const structuredOccurrences = new Set();
   const legacyKeysByOccurrence = new Map();
@@ -283,7 +313,9 @@ export function mergePointTransactions(current = [], incoming = []) {
   for (const transaction of [...currentTransactions, ...incomingTransactions]) {
     if (!transaction?.date || !Number.isFinite(Number(transaction.amount))) continue;
     const sourceType = pointTransactionSourceLabel(transaction.sourceType);
+    const id = pointTransactionId(transaction.id);
     const normalized = {
+      ...(id ? { id } : {}),
       date: String(transaction.date),
       time: String(transaction.time || ''),
       amount: Number(transaction.amount),
@@ -300,7 +332,14 @@ export function mergePointTransactions(current = [], incoming = []) {
       continue;
     }
     const identity = pointTransactionIdentity(normalized.type, sourceType);
-    const key = `${baseKey}|${identity}`;
+    const anonymousKey = `${baseKey}|${identity}`;
+    if (id) {
+      identifiedKeys.add(anonymousKey);
+      merged.delete(anonymousKey);
+    } else if (identifiedKeys.has(anonymousKey)) {
+      continue;
+    }
+    const key = id ? `id:${id}` : anonymousKey;
     merged.set(key, normalized);
     if (!sourceType) {
       const keys = legacyKeysByOccurrence.get(occurrenceKey) || new Set();
@@ -310,6 +349,10 @@ export function mergePointTransactions(current = [], incoming = []) {
   }
   return [...merged.values()]
     .sort((left, right) => `${left.date}|${left.time}|${left.type}`.localeCompare(`${right.date}|${right.time}|${right.type}`));
+}
+
+function pointTransactionId(value) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 }
 
 function pointTransactionIdentity(type, sourceType) {

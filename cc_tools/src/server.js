@@ -28,7 +28,7 @@ import { readApiBoostAvailability } from './apiBoostAvailability.js';
 import { captureRememberedApiAccount } from './apiSessionRecovery.js';
 import { browserManagerState, shutdownBrowser, withAutomationBrowser } from './browserManager.js';
 import { buildHealthMetrics } from './healthMetrics.js';
-import { mergePointsState, readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
+import { dailyPrintRewardCount, mergePointsState, readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
 import { discoverGcodeFiles, discoverGcodeLibrary, discoverPrinters } from './finishPrintDiscovery.js';
 import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
 import {
@@ -1466,7 +1466,9 @@ async function reconcileFinishPrintUsageHistory() {
 function buildDailyCounters(config, runs) {
   return {
     creality: countTodayRuns(runs, 'creality', config.tasks.creality, countCheckinRun),
-    finishPrint: countTodayRuns(runs, 'finishPrint', config.tasks.finishPrint, countCreditedFinishPrintRun),
+    finishPrint: dailyPrintRewardCount(config.points, {
+      timezone: config.tasks.finishPrint.timezone || config.timezone || 'Europe/Madrid'
+    }, countTodayRuns(runs, 'finishPrint', config.tasks.finishPrint, countCreditedFinishPrintRun)),
     modelDownloads: countTodayRuns(runs, 'modelDownloads', config.tasks.modelDownloads, countDownloadedDesigns),
     comments: countTodayRuns(runs, 'comments', config.tasks.comments, countCreditedComments),
     modelBoosts: countTodayRuns(runs, 'modelBoosts', config.tasks.modelBoosts, countConsumedBoosts),

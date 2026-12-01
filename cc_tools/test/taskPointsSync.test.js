@@ -1,0 +1,167 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-task-points-'));
+process.env.CCTOOLS_DATA_DIR = directory;
+const { readConfig, writeConfig, readRuns } = await import('../src/storage.js');
+const { rememberApiSession, clearApiSession } = await import('../src/apiSession.js');
+const { runTaskNow, schedulerState } = await import('../src/scheduler.js');
+const { checkPendingFinishPrint } = await import('../src/finishPrintMonitor.js');
+const { countCreditedFinishPrintRun } = await import('../src/finishPrintSelection.js');
+after(async () => { await fs.rm(directory, { recursive: true, force: true }); });
+
+async function setup(t, respond) {
+  const config = await readConfig();
+  config.telegram.enabled = false;
+  config.automationHealth.state = 'active';
+  config.tasks.finishPrint.pendingVerification = null;
+  await writeConfig(config);
+  rememberApiSession({ __cxy_token_: 'fixture-token', __cxy_uid_: 'fixture-user' });
+  t.after(clearApiSession);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const target = new URL(url);
+    assert.equal(target.origin, 'https://api.crealitycloud.com');
+    calls.push(target.pathname);
+    const result = respond(target.pathname, JSON.parse(options.body), calls);
+    return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
+  });
+  return calls;
+}
+
+function wallet(endpoint, total) {
+  if (endpoint.endsWith('getInfo')) return { code: 0, result: { walletUserInfo: { kwbeans: total } } };
+  if (endpoint.endsWith('recordListPage')) return { code: 0, result: { count: 1, list: [{
+    createTime: Date.now(), kwbeans: 5, isDeduct: false, isReceived: true, fromDesc: 'Finish a Print'
+  }] } };
+  return null;
+}
+
+test('actualiza puntos antes y después de una tarea manual correcta', async t => {
+  let taskReached = false;
+  const calls = await setup(t, endpoint => {
+    const response = wallet(endpoint, taskReached ? 105 : 100);
+    if (response) return response;
+    if (endpoint.endsWith('getLastCheckin')) { taskReached = true; return { code: 0, result: { hasDid: true } }; }
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const result = await runTaskNow('creality', 'manual', { skipRaffle: true });
+  assert.equal(result.status, 'success');
+  assert.ok(calls.indexOf('/api/cxy/v2/kwbeans/recordListPage') < calls.indexOf('/api/cxy/v2/task/getLastCheckin'));
+  assert.ok(calls.lastIndexOf('/api/cxy/v3/user/getInfo') > calls.indexOf('/api/cxy/v2/task/getLastCheckin'));
+  const config = await readConfig();
+  assert.equal(config.points.total, 105);
+  assert.ok(config.points.transactions.some(item => item.type === 'Enviar una impresión'));
+  assert.equal(schedulerState().running, false);
+});
+
+test('una tarea fallida también actualiza puntos al terminar sin cambiar su resultado', async t => {
+  let taskReached = false;
+  const calls = await setup(t, endpoint => {
+    const response = wallet(endpoint, taskReached ? 110 : 105);
+    if (response) return response;
+    if (endpoint.endsWith('getLastCheckin')) { taskReached = true; return { code: 0, result: { hasDid: false } }; }
+    if (endpoint.endsWith('checkinV2')) return { code: 1, msg: 'No aceptado' };
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const result = await runTaskNow('creality', 'manual', { skipRaffle: true });
+  assert.equal(result.status, 'failed');
+  assert.equal(calls.filter(endpoint => endpoint.endsWith('recordListPage')).length, 2);
+  assert.equal((await readConfig()).points.total, 110);
+  assert.equal(schedulerState().running, false);
+});
+
+test('una excepción de tarea conserva el error original y ejecuta la sincronización final', async t => {
+  let reads = 0;
+  await setup(t, endpoint => {
+    if (endpoint.endsWith('getInfo')) reads++;
+    const response = wallet(endpoint, reads === 1 ? 110 : 115);
+    if (response) return response;
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  await assert.rejects(runTaskNow('finishPrint', 'manual', { finishPrintProfileId: 'missing-profile' }), {
+    code: 'FINISH_PRINT_PROFILE_NOT_FOUND'
+  });
+  assert.equal(reads, 2);
+  assert.equal((await readConfig()).points.total, 115);
+  assert.equal(schedulerState().running, false);
+});
+
+test('una tarea programada omitida también sincroniza al inicio y al final', async t => {
+  const calls = await setup(t, endpoint => {
+    const response = wallet(endpoint, 115);
+    if (response) return response;
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const config = await readConfig();
+  config.tasks.comments.comments = [];
+  await writeConfig(config);
+  const result = await runTaskNow('comments', 'schedule');
+  assert.equal(result.status, 'skipped');
+  assert.equal(calls.filter(endpoint => endpoint.endsWith('recordListPage')).length, 2);
+  assert.equal(schedulerState().running, false);
+});
+
+test('si falla la consulta de puntos, la tarea continúa y conserva el saldo anterior', async t => {
+  await setup(t, endpoint => {
+    if (endpoint.endsWith('getInfo')) return { code: 1 };
+    if (endpoint.endsWith('getLastCheckin')) return { code: 0, result: { hasDid: true } };
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const before = (await readConfig()).points;
+  const result = await runTaskNow('creality', 'manual', { skipRaffle: true });
+  assert.equal(result.status, 'success');
+  assert.equal((await readConfig()).points.total, before.total);
+  assert.equal(schedulerState().running, false);
+});
+
+for (const failed of [false, true]) {
+  test(`sincroniza al finalizar realmente una impresión ${failed ? 'fallida' : 'acreditada'}`, async t => {
+    const calls = await setup(t, endpoint => {
+      const response = wallet(endpoint, failed ? 125 : 120);
+      if (response) return response;
+      if (endpoint.endsWith('/print/record/detail')) return { code: 0, result: {
+        id: 'print-fixture', printState: failed ? 3 : 2, printErr: 0,
+        printStartTime: 100, printEndTime: 900, printJobTime: 800
+      } };
+      if (endpoint.endsWith('/task/taskResponse')) return { code: 0, result: { list: [{
+        taskId: 'finish-print', taskName: 'Finish a Print', doneTimes: 1, validTimes: 10
+      }] } };
+      assert.fail(`Petición inesperada: ${endpoint}`);
+    });
+    const config = await readConfig();
+    config.tasks.finishPrint.pendingVerification = {
+      printId: 'print-fixture', file: { id: 'file-fixture', name: 'fixture.gcode' },
+      timezone: 'Europe/Madrid', source: 'manual', manualSelection: true,
+      rewardBefore: { found: true, done: 0, valid: 10, completed: false }
+    };
+    await writeConfig(config);
+    const result = await checkPendingFinishPrint();
+    assert.equal(result.status, failed ? 'failed_cleared' : 'credited', JSON.stringify(result));
+    assert.equal(calls.filter(endpoint => endpoint.endsWith('recordListPage')).length, 1);
+    const updated = await readConfig();
+    assert.equal(updated.points.total, failed ? 125 : 120);
+    assert.equal(updated.tasks.finishPrint.pendingVerification, null);
+    const runs = await readRuns();
+    assert.equal(countCreditedFinishPrintRun(runs[0]), failed ? 0 : 1);
+  });
+}
+
+test('comprobar una impresión todavía activa no dispara otra consulta de puntos', async t => {
+  const calls = await setup(t, endpoint => {
+    if (endpoint.endsWith('/print/record/detail')) return { code: 0, result: {
+      id: 'print-active', printState: 1, printErr: 0, printStartTime: 100, printEndTime: 0
+    } };
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const config = await readConfig();
+  const previousTotal = config.points.total;
+  config.tasks.finishPrint.pendingVerification = { printId: 'print-active', file: { id: 'file-fixture' } };
+  await writeConfig(config);
+  assert.equal((await checkPendingFinishPrint()).status, 'printing');
+  assert.equal(calls.length, 1);
+  assert.equal((await readConfig()).points.total, previousTotal);
+});

@@ -14,14 +14,14 @@ export function rememberApiSession(requestHeaders = {}) {
 
 export function clearApiSession() { headers = null; }
 
-export async function apiPost(path, body = {}) {
+export async function apiPost(path, body = {}, { signal } = {}) {
   if (!headers) return { ok: false, reason: 'NO_SESSION' };
   try {
     const response = await fetch(`https://api.crealitycloud.com${path}`, {
       method: 'POST',
       headers: { ...headers, __cxy_requestid_: crypto.randomUUID(), 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000)
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
     });
     const payload = await response.json();
     if (payload?.code === 4) { clearApiSession(); return { ok: false, reason: 'LOGIN_REQUIRED' }; }
