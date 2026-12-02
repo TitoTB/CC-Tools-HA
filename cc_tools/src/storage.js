@@ -588,11 +588,12 @@ export async function markDesignCommented(designId, comment = {}) {
     if (!design) return null;
 
     const now = new Date().toISOString();
-    design.commentCompleted = comment.actionState !== 'ambiguous';
-    design.commentCompletedAt = design.commentCompletedAt || comment.completedAt || now;
+    design.commentCompleted = !['ambiguous', 'rejected'].includes(comment.actionState);
+    design.commentCompletedAt = design.commentCompleted ? design.commentCompletedAt || comment.completedAt || now : '';
     design.commentKind = comment.kind === 'image' ? 'image' : 'text';
-    design.commentActionState = ['already_applied', 'ambiguous'].includes(comment.actionState) ? comment.actionState : 'published';
+    design.commentActionState = ['already_applied', 'ambiguous', 'rejected'].includes(comment.actionState) ? comment.actionState : 'published';
     design.commentLastAttemptAt = now;
+    if (comment.verification) design.commentVerification = structuredClone(comment.verification);
     design.updatedAt = now;
 
     await writeJsonAtomic(DESIGNS_PATH, designs);

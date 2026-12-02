@@ -29,6 +29,7 @@ import { captureRememberedApiAccount } from './apiSessionRecovery.js';
 import { browserManagerState, shutdownBrowser, withAutomationBrowser } from './browserManager.js';
 import { buildHealthMetrics } from './healthMetrics.js';
 import { dailyPrintRewardCount, mergePointsState, readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
+import { startCommentRewardMonitor, stopCommentRewardMonitor } from './commentRewardMonitor.js';
 import { discoverGcodeFiles, discoverGcodeLibrary, discoverPrinters } from './finishPrintDiscovery.js';
 import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
 import {
@@ -1345,6 +1346,7 @@ await reconcileFinishPrintUsageHistory();
 await recoverStalePendingFinishPrint();
 startScheduler();
 startFinishPrintMonitor();
+startCommentRewardMonitor();
 startFavoriteModelIndex();
 startDesignMetadataRepair();
 
@@ -1356,6 +1358,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.once(signal, async () => {
     console.log(`[shutdown] ${signal}: cerrando Chromium y el servidor.`);
     stopFinishPrintMonitor();
+    stopCommentRewardMonitor();
     stopFavoriteModelIndex();
     stopDesignMetadataRepair();
     await shutdownBrowser();

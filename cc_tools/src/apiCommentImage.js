@@ -40,8 +40,17 @@ export async function uploadCommentImage(image, directory, dependencies = {}) {
 }
 
 export function assertCommentValidation(response, kind) {
-  if (!response.ok) throw new Error(`No se pudo validar el contenido del comentario (${kind}).`);
+  if (!response.ok) throw validationError('COMMENT_VALIDATION_UNAVAILABLE', `No se pudo validar el contenido del comentario (${kind}).`, response, kind);
   const list = response.result?.list;
-  if (list !== null && list !== undefined && !Array.isArray(list)) throw new Error(`Validación de ${kind} no reconocida.`);
-  if ((list || []).some((item) => item.error || item.isPorn === true || (item.riskLevel && !['pass', 'none'].includes(String(item.riskLevel).toLowerCase())))) throw new Error(`Creality Cloud no aprobó el contenido del comentario (${kind}).`);
+  if (list !== null && list !== undefined && !Array.isArray(list)) throw validationError('COMMENT_VALIDATION_FORMAT_UNKNOWN', `Validación de ${kind} no reconocida.`, response, kind);
+  if ((list || []).some((item) => item.error || item.isPorn === true || (item.riskLevel && !['pass', 'none'].includes(String(item.riskLevel).toLowerCase())))) throw validationError('COMMENT_CONTENT_REJECTED', `Creality Cloud no aprobó el contenido del comentario (${kind}).`, response, kind);
+}
+
+function validationError(code, message, response, kind) {
+  const checks = Array.isArray(response.result?.list) ? response.result.list.slice(0, 10).map(item => ({
+    riskLevel: String(item.riskLevel || '').slice(0, 80), isPorn: item.isPorn === true,
+    error: typeof item.error === 'number' || typeof item.error === 'boolean' ? item.error : Boolean(item.error)
+  })) : [];
+  const technical = JSON.stringify({ kind, responseCode: response.code ?? null, reason: response.reason || '', httpStatus: response.httpStatus ?? null, checks });
+  return Object.assign(new Error(message), { code, category: 'validation', technical });
 }

@@ -256,7 +256,7 @@ function classifyPointTask(label) {
   if (normalized === 'edit profile') return 'Completar perfil';
   if (normalized === 'upload models') return 'Subida de diseños';
   if (/lucky draw|lottery|loter[ií]a|raffle/.test(normalized)) return 'Lotería';
-  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:impulsos|impulsos recibidos)$/.test(normalized)) return 'Impulsos recibidos';
+  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:got the support|impulsos|impulsos recibidos)$/.test(normalized)) return 'Impulsos recibidos';
   if (/model has reached \d+ usage|ha alcanzado \d+ usos|reached \d+ usage/.test(normalized) || /^descargas(?: de tus diseños| recibidas)?$/.test(normalized)) return 'Descargas recibidas';
   if (/download|descarga/.test(normalized)) return 'Descargas realizadas';
   if (/like|me gusta|favorite|favorito/.test(normalized)) return 'Dar me gusta';

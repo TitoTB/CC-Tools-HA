@@ -2,13 +2,15 @@ import fs from 'fs/promises';
 import path from 'path';
 import { withAutomationBrowser } from './browserManager.js';
 import { captureDiagnosticScreenshot, diagnoseTaskError, failureFromDiagnostic, inspectCrealityPageWithChallengeRecovery, observeCrealityPage } from './crealityDiagnostics.js';
-import { compareIncentiveProgress, readIncentiveProgress, waitForIncentiveProgress } from './incentiveTasks.js';
+import { readIncentiveProgress, waitForIncentiveProgress } from './incentiveTasks.js';
 import { commentImagesDir, markDesignCommentUnavailable, markDesignCommented, readDesigns, readRuns, updateDesignOwnership } from './storage.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { uploadCommentImage, assertCommentValidation } from './apiCommentImage.js';
+import { beginCommentVerification, commentVerificationDiagnostic, evaluateCommentReward, pendingCommentVerification, recoverCommentPublication } from './commentVerification.js';
+import { readApiPointsSummary } from './pointsCounter.js';
 
 const INCENTIVES = {
   image: { title: 'Image comments', points: 2, label: 'Comentario con imagen' },
@@ -25,6 +27,7 @@ export async function runModelComment(taskConfig = {}, options = {}) {
   const counts = countTodayComments(runs, taskConfig.timezone);
   const kind = selectCommentKind(taskConfig, entries, counts, options.commentKind);
   if (!kind) return skipped('Los comentarios configurados para hoy ya están completados.');
+  if (pendingCommentVerification(allDesigns, kind)) return skipped('Hay un comentario de este tipo pendiente de confirmar. Se comprobará por API antes de publicar otro.');
   if (!designs.length) return skipped('No hay diseños descargados pendientes de comentar.');
 
   const candidates = eligibleCommentsForKind(entries, kind);
@@ -32,15 +35,18 @@ export async function runModelComment(taskConfig = {}, options = {}) {
   let design = null;
   const incentive = INCENTIVES[kind];
   const apiAlreadyApplied = [];
+  let fallbackReason = 'API_USER_ID_UNAVAILABLE';
 
   if (options.ownUserId) {
     const before = await apiProgress(incentive.title);
+    fallbackReason = before ? 'API_NO_VERIFIABLE_COMMENT_CANDIDATE' : 'API_INCENTIVE_PROGRESS_UNAVAILABLE';
+    if (before?.completed) return skipped(`La recompensa diaria "${incentive.title}" ya estaba completada.`, { status: 'already_completed', before, after: before }, { execution: { channel: 'api', label: 'API', fallbackUsed: false } });
     if (before && !before.completed) {
       const ordered = prioritizedCommentCandidates(designs, allDesigns, taskConfig.prioritizeFavorites !== false);
       for (const candidate of ordered) {
-        if (!candidate.ownerUserId || String(candidate.ownerUserId) === String(options.ownUserId)) continue;
+        if (!candidate.ownerUserId || String(candidate.ownerUserId) === String(options.ownUserId)) { fallbackReason = 'API_MODEL_OWNER_UNAVAILABLE'; continue; }
         const modelId = String(candidate.modelGroupId || '');
-        if (!/^[a-f0-9]{24}$/i.test(modelId)) continue;
+        if (!/^[a-f0-9]{24}$/i.test(modelId)) { fallbackReason = 'API_MODEL_ID_UNAVAILABLE'; continue; }
         let checked = 0;
         let total = Infinity;
         let existing = null;
@@ -61,7 +67,7 @@ export async function runModelComment(taskConfig = {}, options = {}) {
           if (index >= 0) designs.splice(index, 1);
           continue;
         }
-        if (!valid || checked < total) continue;
+        if (!valid || checked < total) { fallbackReason = 'API_COMMENT_HISTORY_UNAVAILABLE'; continue; }
         const execution = { channel: 'api', label: 'API', fallbackUsed: false };
         let pictures = [];
         try {
@@ -69,34 +75,46 @@ export async function runModelComment(taskConfig = {}, options = {}) {
           const validation = await apiPost('/api/cxy/v2/green/content', { sourceType: 'comment', contents: [{ dataId: 'modelCommentDesc', content: entry.text }] });
           assertCommentValidation(validation, 'texto');
         } catch (error) {
-          return { success: false, message: error.message, screenshots: [], details: { execution, commentKind: kind, failures: [{ title: candidate.title, url: candidate.url, error: error.message }], rewardVerification: { status: 'unverified', before } } };
+          const diagnostic = await diagnoseTaskError(error, null, null, { code: error.code || 'COMMENT_VALIDATION_FAILED', category: error.category || 'validation', message: error.message });
+          return { success: false, message: error.message, screenshots: [], details: { execution, commentKind: kind, failures: [failureFromDiagnostic(diagnostic, { title: candidate.title, url: candidate.url })], diagnostics: [diagnostic], rewardVerification: { status: 'unverified', before } } };
         }
+        const verification = await beginCommentVerification({ design: candidate, entry, kind, before, ownUserId: options.ownUserId, timezone: taskConfig.timezone, execution });
+        await markDesignCommented(candidate.id, { kind, actionState: 'ambiguous', verification });
         const sent = await apiPost('/api/cxy/comment/postComment', { item: { targetId: modelId, content: entry.text, atUserIds: [], type: 1, pictures, parentId: '', replyId: '' } });
         if (!sent.ok) {
-          if (sent.reason === 'NETWORK_ERROR') await markDesignCommented(candidate.id, { kind, actionState: 'ambiguous' });
-          return { success: false, message: 'No se pudo confirmar la publicación por API. No se repetirá mediante el navegador.', screenshots: [], details: { execution, failures: [{ title: candidate.title, url: candidate.url, error: sent.reason }], rewardVerification: { status: 'unverified', before } } };
+          if (sent.reason === 'API_ERROR' && sent.code !== undefined && sent.code !== 0) {
+            await markDesignCommented(candidate.id, { kind, actionState: 'rejected', verification: { ...verification, status: 'rejected' } });
+            return { success: false, message: `Creality Cloud rechazó el comentario por API (${sent.code}).`, screenshots: [], details: { execution, commentKind: kind, failures: [{ title: candidate.title, url: candidate.url, error: `Código API: ${sent.code}; HTTP: ${sent.httpStatus || 'desconocido'}.` }] } };
+          }
+          const recovered = await recoverCommentPublication(verification);
+          if (recovered.confirmed) {
+            verification.published = true;
+            verification.publicationId = recovered.publicationId;
+          }
+        } else if (sent.result?.id) {
+          verification.published = true;
+          verification.publicationId = String(sent.result.id);
         }
-        const updated = await markDesignCommented(candidate.id, { kind });
-        const rewardVerification = await apiRewardAfter(incentive.title, before);
-        const acted = [{ ...(updated || candidate), commentKind: kind, commentText: entry.text, imageAttached: pictures.length > 0, rewardVerification }];
-        return { success: rewardVerification.status === 'credited', message: rewardVerification.status === 'credited' ? 'Comentario publicado. Recompensa acreditada.' : 'Comentario publicado; recompensa no confirmada.', screenshots: [], details: { execution, acted, commented: acted, alreadyApplied: apiAlreadyApplied, failures: [], rewardVerification, commentKind: kind, commentUsage: { id: entry.id, increment: 1 } } };
+        return finishCommentAttempt(candidate, entry, kind, verification, apiAlreadyApplied, [], async () => (await apiRewardAfter(incentive.title, before)).after);
       }
     }
   }
 
   if (!designs.length && apiAlreadyApplied.length) return skipped('Los diseños pendientes ya tenían un comentario del usuario; se registraron y omitieron.', null, { alreadyApplied: apiAlreadyApplied, execution: { channel: 'api', label: 'API', fallbackUsed: false } });
   return withAutomationBrowser({}, async (context) => {
+    const execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason };
     const page = context.pages()[0] || await context.newPage();
     const observer = observeCrealityPage(page, 'comments');
     const screenshots = [];
     const alreadyApplied = [...apiAlreadyApplied];
+    let verification = null;
     try {
       const before = await readIncentiveProgress(page, observer, incentive.title, {
         timezone: taskConfig.timezone,
         requireTaskList: true
       });
       if (!before.found) throw taskError('INCENTIVE_TASK_NOT_FOUND', `No se encontró la tarea diaria "${incentive.title}".`);
-      if (before.completed) return skipped(`La recompensa diaria "${incentive.title}" ya estaba completada.`, { before, after: before });
+      if (before.completed) return skipped(`La recompensa diaria "${incentive.title}" ya estaba completada.`, { before, after: before }, { execution });
 
       const candidates = prioritizedCommentCandidates(
         designs,
@@ -132,7 +150,9 @@ export async function runModelComment(taskConfig = {}, options = {}) {
           alreadyApplied.push(updatedComment || candidate);
           continue;
         }
-        design = updated || candidate;
+        let modelId = candidate.modelGroupId || '';
+        try { modelId = JSON.parse((await commentFeedResponse).request().postData() || '{}').modelGroupId || modelId; } catch {}
+        design = { ...(updated || candidate), modelGroupId: modelId };
         break;
       }
       if (!design) {
@@ -141,67 +161,32 @@ export async function runModelComment(taskConfig = {}, options = {}) {
             ? `${alreadyApplied.length} diseño(s) ya tenían un comentario del usuario conectado.`
             : 'No hay diseños disponibles para comentar.',
           null,
-          { alreadyApplied }
+          { alreadyApplied, execution }
         );
       }
 
-      const action = await postComment(page, entry, kind);
-      const commentedDesign = await markDesignCommented(design.id, { kind });
-      const after = await waitForIncentiveProgress(
+      verification = await beginCommentVerification({ design, entry, kind, before, ownUserId: options.ownUserId, timezone: taskConfig.timezone, execution });
+      const action = await postComment(page, entry, kind, {
+        verification,
+        beforeSubmit: () => markDesignCommented(design.id, { kind, actionState: 'ambiguous', verification })
+      });
+      verification.published = true;
+      verification.publicationId = action.publicationId || String(action.response?.result?.id || '');
+      return await finishCommentAttempt(design, entry, kind, verification, alreadyApplied, screenshots, () => waitForIncentiveProgress(
         page,
         observer,
         incentive.title,
         before,
         [0, 5000, 10000, 15000, 20000],
         { timezone: taskConfig.timezone }
-      );
-      const rewardVerification = compareIncentiveProgress(before, after);
-      rewardVerification.actionEvidence = action;
-
-      const acted = [{
-        ...(commentedDesign || design),
-        commentKind: kind,
-        commentText: entry.text,
-        rewardVerification
-      }];
-      if (rewardVerification.status !== 'credited') {
-        const diagnostic = rewardDiagnostic(rewardVerification, design, incentive);
-        const screenshot = await captureDiagnosticScreenshot(page, 'comments-reward', rewardVerification.status);
-        if (screenshot) screenshots.push(screenshot);
-        return {
-          success: false,
-          message: `${incentive.label}: recompensa no acreditada.`,
-          details: {
-            acted: [],
-            commented: acted,
-            alreadyApplied,
-            failures: [failureFromDiagnostic(diagnostic, { title: design.title, url: design.url })],
-            diagnostics: [diagnostic],
-            rewardVerification,
-            commentKind: kind,
-            commentUsage: { id: entry.id, increment: 1 }
-          },
-          screenshots
-        };
-      }
-
-      return {
-        success: true,
-        message: `${incentive.label} publicado. +${incentive.points} punto${incentive.points === 1 ? '' : 's'}.`,
-        details: {
-          acted,
-          commented: acted,
-          alreadyApplied,
-          failures: [],
-          diagnostics: [],
-          rewardVerification,
-          commentKind: kind,
-          pointsAwarded: incentive.points,
-          commentUsage: { id: entry.id, increment: 1 }
-        },
-        screenshots
-      };
+      ));
     } catch (error) {
+      if (error.code === 'COMMENT_PUBLICATION_UNCERTAIN' && verification && design) {
+        return await finishCommentAttempt(design, entry, kind, verification, alreadyApplied, screenshots);
+      }
+      if (error.code === 'COMMENT_REJECTED' && verification && design) {
+        await markDesignCommented(design.id, { kind, actionState: 'rejected', verification: { ...verification, status: 'rejected' } });
+      }
       if (error.silentRetry) throw error;
       const diagnostic = await diagnoseTaskError(error, page, observer, {
         code: error.code || 'COMMENT_EXECUTION_FAILED',
@@ -216,6 +201,7 @@ export async function runModelComment(taskConfig = {}, options = {}) {
         success: false,
         message: `${incentive.label}: no se pudo publicar.`,
         details: {
+          execution,
           acted: [],
           alreadyApplied,
           failures: [failureFromDiagnostic(diagnostic, { title: design?.title, url: design?.url })],
@@ -303,10 +289,14 @@ export function normalizeComments(values = []) {
 
 export function countTodayComments(runs = [], timezone = 'Europe/Madrid', now = new Date()) {
   const today = dayKey(timezone, now);
+  const seen = new Set();
   return runs.reduce((counts, run) => {
     if (run.taskId !== 'comments' || run.details?.rewardVerification?.status !== 'credited') return counts;
     if (dayKey(timezone, new Date(run.finishedAt || run.createdAt)) !== today) return counts;
     const kind = run.details?.commentKind;
+    const publicationId = run.details?.publicationId || run.details?.commentVerificationId;
+    if (publicationId && seen.has(publicationId)) return counts;
+    if (publicationId) seen.add(publicationId);
     if (kind === 'image' || kind === 'text') counts[kind] += 1;
     return counts;
   }, { image: 0, text: 0 });
@@ -426,7 +416,7 @@ function commentDate(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 }
 
-async function postComment(page, entry, kind) {
+export async function postComment(page, entry, kind, { verification, beforeSubmit = async () => {}, recover = recoverCommentPublication } = {}) {
   const editor = await visibleFirst(page, [
     'textarea[placeholder*="Di algo"]',
     'textarea[placeholder*="Say"]',
@@ -454,10 +444,6 @@ async function postComment(page, entry, kind) {
     await page.waitForTimeout(5000);
   }
 
-  const responsePromise = page.waitForResponse(
-    (response) => /\/api\/cxy\/comment\/postComment(?:\?|$)/.test(response.url()) && response.request().method() === 'POST',
-    { timeout: 15000 }
-  );
   const submit = await visibleFirst(page, [
     'button:has-text("Comentarios")',
     'button:has-text("Comment")',
@@ -466,13 +452,65 @@ async function postComment(page, entry, kind) {
     '[class*="comment"] button'
   ]);
   if (!submit) throw taskError('COMMENT_SUBMIT_NOT_FOUND', 'No se encontró el botón para publicar el comentario.');
-  await submit.click();
-  const response = await responsePromise;
-  const body = await response.json().catch(() => ({}));
+  await beforeSubmit();
+  const responsePromise = page.waitForResponse(
+    (response) => /\/api\/cxy\/comment\/postComment(?:\?|$)/.test(response.url()) && response.request().method() === 'POST',
+    { timeout: 15000 }
+  ).then(response => ({ response }), error => ({ error }));
+  let response;
+  try {
+    await submit.click({ timeout: 15000 });
+    const observed = await responsePromise;
+    if (observed.error) throw observed.error;
+    response = observed.response;
+  } catch {
+    const found = verification ? await recover(verification) : { confirmed: false };
+    if (found.confirmed) return { ...found, recovered: true };
+    throw taskError('COMMENT_PUBLICATION_UNCERTAIN', 'No se pudo confirmar la publicación. Se consultará el historial por API antes de repetirla.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!body || body.code === undefined || response.status() >= 500) {
+    throw taskError('COMMENT_PUBLICATION_UNCERTAIN', 'La respuesta de publicación no pudo verificarse. Se comprobará por API antes de repetirla.');
+  }
   if (!response.ok() || Number(body?.code) !== 0) {
     throw taskError('COMMENT_REJECTED', body?.msg || `Creality Cloud rechazó el comentario (${response.status()}).`);
   }
-  return { status: response.status(), response: body, imageAttached: kind === 'image' };
+  if (!body.result?.id) throw taskError('COMMENT_PUBLICATION_UNCERTAIN', 'Creality respondió sin el identificador del comentario. Se comprobará por API.');
+  return { status: response.status(), response: body, publicationId: String(body.result.id), imageAttached: Boolean(body.result.pictures?.some(Boolean)) };
+}
+
+async function finishCommentAttempt(design, entry, kind, verification, alreadyApplied, screenshots, readProgress = async () => null) {
+  await markDesignCommented(design.id, { kind, actionState: verification.published ? 'published' : 'ambiguous', verification });
+  let after = null;
+  let checkError = '';
+  if (verification.published) {
+    try { after = await readProgress(); } catch (error) { checkError = error.code || 'COMMENT_REWARD_CHECK_UNAVAILABLE'; }
+  }
+  const points = await readApiPointsSummary({ timezone: verification.timezone, signal: AbortSignal.timeout(10000) }).catch(() => null);
+  const rewardVerification = evaluateCommentReward(verification, after, points);
+  rewardVerification.checkError = checkError;
+  rewardVerification.actionEvidence = { publicationId: verification.publicationId, published: verification.published };
+  const diagnostic = commentVerificationDiagnostic(verification, rewardVerification);
+  const updated = await markDesignCommented(design.id, {
+    kind, actionState: verification.published ? 'published' : 'ambiguous',
+    verification: { ...verification, status: rewardVerification.status }
+  });
+  const acted = verification.published ? [{ ...(updated || design), publicationId: verification.publicationId, commentKind: kind, rewardVerification }] : [];
+  return {
+    success: verification.published,
+    message: !verification.published ? 'Publicación sin confirmar; se comprobará por API y no se repetirá automáticamente.'
+      : rewardVerification.status === 'credited' ? 'Comentario publicado. Recompensa acreditada.'
+        : 'Comentario publicado. Recompensa pendiente de verificación por API.',
+    screenshots,
+    details: {
+      execution: verification.execution, publicationConfirmed: verification.published,
+      publicationId: verification.publicationId, commentVerificationId: verification.id,
+      acted, commented: acted, alreadyApplied,
+      failures: !verification.published && diagnostic ? [failureFromDiagnostic(diagnostic, { title: design.title, url: design.url })] : [],
+      diagnostics: diagnostic ? [diagnostic] : [], rewardVerification, commentKind: kind,
+      ...(verification.published ? { commentUsage: { id: entry.id, increment: 1 } } : {})
+    }
+  };
 }
 
 async function visibleFirst(page, selectors) {
@@ -497,20 +535,6 @@ function skipped(reason, rewardVerification = null, extra = {}) {
     skipped: true,
     message: reason,
     details: { acted: [], failures: [], skipped: true, reason, rewardVerification, ...extra }
-  };
-}
-
-function rewardDiagnostic(verification, design, incentive) {
-  return {
-    code: verification.status === 'not_credited' ? 'ACTION_CONFIRMED_REWARD_NOT_CREDITED' : 'REWARD_UNVERIFIED',
-    category: 'reward',
-    systemic: false,
-    message: `El comentario se publicó, pero Creality Cloud no acreditó "${incentive.title}".`,
-    url: design.url,
-    before: verification.before,
-    after: verification.after,
-    actionEvidence: verification.actionEvidence,
-    detectedAt: new Date().toISOString()
   };
 }
 
