@@ -3224,7 +3224,7 @@ function pointsTaskLabel(value, amount = 0) {
   if (normalized === 'edit profile') return 'Completar perfil';
   if (normalized === 'upload models') return 'Subida de diseños';
   if (/lucky draw|lottery|loter[ií]a|raffle/.test(normalized)) return 'Lotería';
-  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:impulsos|impulsos recibidos)$/.test(normalized)) return 'Impulsos recibidos';
+  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:got the support|impulsos|impulsos recibidos)$/.test(normalized)) return 'Impulsos recibidos';
   if (/model has reached \d+ usage|ha alcanzado \d+ usos|reached \d+ usage|^descargas(?: de tus diseños| recibidas)?$/.test(normalized)) return 'Descargas recibidas';
   if (/^download models$|^descargas realizadas$/.test(normalized)) return 'Descargas realizadas';
   if (normalized === 'descarga de diseños') return Number(amount) > 1 ? 'Descargas recibidas' : 'Descargas realizadas';
@@ -3389,13 +3389,13 @@ function renderRuns() {
 function renderRunIndicators(run) {
   const details = run.details || {};
   const channel = details.execution?.label || 'Desconocido';
-  const executed = details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
+  const executed = details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.publicationConfirmed || details.commented?.length || details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
     ? 'Sí' : run.status === 'skipped' ? 'No' : 'No confirmado';
   const statuses = [details.rewardVerification?.status, ...(details.downloaded || []).map((item) => item.rewardStatus || item.rewardVerification?.status), ...(details.acted || []).map((item) => item.rewardVerification?.status)].filter(Boolean);
-  const reward = statuses.includes('credited') ? 'Sí' : statuses.includes('not_credited') ? 'No' : 'No verificado';
+  const reward = statuses.includes('credited') ? 'Sí' : statuses.includes('pending') ? 'Pendiente' : statuses.includes('not_credited') ? 'No' : 'No verificado';
   const channelStyle = details.execution?.channel === 'api' ? 'is-positive'
     : details.execution?.channel === 'browser' || /playwright/i.test(channel) ? 'is-browser' : '';
-  const stateStyle = (value) => value === 'Sí' ? 'is-positive' : value === 'No' ? 'is-negative' : '';
+  const stateStyle = (value) => value === 'Sí' ? 'is-positive' : value === 'No' ? 'is-negative' : value === 'Pendiente' ? 'is-browser' : '';
   return `<div class="run-indicators" aria-label="Indicadores de ejecución"><span class="${channelStyle}">Canal: ${escapeHtml(channel)}</span><span class="${stateStyle(executed)}">Ejecutada: ${executed}</span><span class="${stateStyle(reward)}">Puntos: ${reward}</span></div>`;
 }
 

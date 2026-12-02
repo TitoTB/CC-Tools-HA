@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.52
+
+- Distingue la publicación confirmada de un comentario y la acreditación de su recompensa. Los indicadores reconocen también publicaciones guardadas en los logs anteriores.
+- Guarda las verificaciones pendientes y las revisa por API cada dos minutos durante un período de treinta minutos, retomándolas tras reiniciar. Contrasta el incentivo con el historial de puntos sin atribuir un movimiento diario a un comentario concreto sin evidencia.
+- Recupera publicaciones tras un timeout consultando autor, diseño, contenido, imagen y hora del intento. Evita reenviar comentarios con un resultado incierto y bloquea otra publicación del mismo tipo mientras se comprueba la anterior.
+- Añade diagnósticos de los rechazos de validación y del motivo de recurrir al respaldo Playwright, sin volcar contenido ni credenciales en el diagnóstico de moderación.
+- Agrupa «Got the support» como «Impulsos recibidos», también en los movimientos guardados.
+- Validación local: 422 pruebas superadas, incluidas regresiones de publicación, timeout, verificación posterior, reinicio y deduplicación.
+
 ## 1.0.51
 
 - Actualiza por API el saldo y los movimientos recientes de puntos al iniciar y terminar cada tarea, también cuando falla, se omite o termina con una excepción. Incluye los canjes programados y la finalización real de las impresiones.
