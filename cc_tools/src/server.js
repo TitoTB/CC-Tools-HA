@@ -658,6 +658,7 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       details: {
         controlAction: action,
         printerName,
+        ...(error.execution ? { execution: error.execution } : {}),
         failures: [{
           title: printerName || 'Impresora',
           error: message,

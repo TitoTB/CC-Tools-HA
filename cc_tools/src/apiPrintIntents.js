@@ -10,9 +10,10 @@ const filename = (deviceName, directory) => path.join(directory, `${crypto.creat
 export const printIntentRevision = (intent) => crypto.createHash('sha256').update(JSON.stringify(intent)).digest('hex');
 
 export function printIntentError(reason, message, context = {}) {
+  const diagnostic = { phase: 'submission-recovery', reason, ...context };
   return Object.assign(new Error(message), {
     code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN', execution: apiPrintExecution,
-    technical: JSON.stringify({ phase: 'submission-recovery', reason, ...context })
+    technical: JSON.stringify(diagnostic), diagnostics: { submissionRecovery: diagnostic }
   });
 }
 
@@ -76,25 +77,57 @@ export async function inspectPrintIntent(intent, { post = apiPost, parseRecord }
   const idle = online && state !== null && ![1, 5].includes(state) && (state === 0 || finite(detail.idleState) === 0);
   const ids = [...new Set([attributes.printId, detail.givenPrintId, detail.latestPrintId].filter(Boolean).map(String))];
   const matches = [];
+  const candidates = [];
   let recordsVerified = true;
   let hasActiveRecord = false;
   for (const id of ids) {
     const result = await post('/api/cxy/v3/print/record/detail', { id });
-    if (!result.ok) { recordsVerified = false; continue; }
+    if (!result.ok) {
+      recordsVerified = false;
+      candidates.push({ requestedPrintId: id, verified: false, rejectionReasons: ['record-request-failed'], responseCode: finite(result.code) });
+      continue;
+    }
     let record;
     try { record = parseRecord({ code: 0, result: result.result }); }
-    catch { recordsVerified = false; continue; }
+    catch {
+      recordsVerified = false;
+      candidates.push({ requestedPrintId: id, verified: false, rejectionReasons: ['record-parse-failed'] });
+      continue;
+    }
     if (record.active) hasActiveRecord = true;
     const rawTime = Number(record.printStartTime);
     const startedAt = rawTime < 1e12 ? rawTime * 1000 : rawTime;
     const offset = startedAt - Date.parse(intent.startedAt);
     const recordDevice = record.diagnostics?.deviceName;
-    if (record.printId === id && record.gcodeId === String(intent.payload.gcodeId)
-      && (!recordDevice || recordDevice === deviceName)
-      && rawTime > 0 && offset >= -120000 && offset <= 300000) matches.push(record);
+    const rejectionReasons = [];
+    if (record.printId !== id) rejectionReasons.push('print-id-mismatch');
+    if (record.gcodeId !== String(intent.payload.gcodeId)) rejectionReasons.push(record.gcodeId ? 'gcode-id-mismatch' : 'gcode-id-missing');
+    if (recordDevice && recordDevice !== deviceName) rejectionReasons.push('device-name-mismatch');
+    if (!(rawTime > 0) || !Number.isFinite(rawTime)) rejectionReasons.push('start-time-missing-or-invalid');
+    else if (!(offset >= -120000 && offset <= 300000)) rejectionReasons.push('start-time-outside-window');
+    candidates.push({
+      requestedPrintId: id, verified: true, printId: record.printId, gcodeId: record.gcodeId || '',
+      deviceName: recordDevice || '', printState: finite(record.printState),
+      active: Boolean(record.active), completed: Boolean(record.completed), failed: Boolean(record.failed),
+      printStartTime: finite(record.printStartTime), printEndTime: finite(record.printEndTime),
+      startOffsetMs: Number.isFinite(offset) ? offset : null,
+      matchesIntent: rejectionReasons.length === 0, rejectionReasons
+    });
+    if (rejectionReasons.length === 0) matches.push(record);
   }
-  if (matches.length > 1) throw printIntentError('ambiguous-records', 'Hay varios registros compatibles con el envío. El intento sigue protegido.', { deviceName, printIds: matches.map((record) => record.printId) });
-  return { record: matches[0] || null, idle: idle && !hasActiveRecord, online, recordsVerified, state, candidatePrintIds: ids };
+  const recoveryDiagnostics = {
+    intent: { deviceName, gcodeId: String(intent.payload.gcodeId), startedAt: intent.startedAt },
+    acceptedStartOffsetMs: { minimum: -120000, maximum: 300000 },
+    printer: {
+      deviceState: finite(detail.deviceState), idleState: finite(detail.idleState), connection,
+      active: typeof attributes.active === 'boolean' ? attributes.active : null,
+      telemetryState: state, telemetryIdle: idle, hasActiveRecord,
+      stateUpdatedAt: finite(detail.iotAttr.find((item) => item?.key === 'state')?.lastUpdateTs)
+    },
+    candidates
+  };
+  if (matches.length > 1) throw printIntentError('ambiguous-records', 'Hay varios registros compatibles con el envío. El intento sigue protegido.', { deviceName, printIds: matches.map((record) => record.printId), ...recoveryDiagnostics });
+  return { record: matches[0] || null, idle: idle && !hasActiveRecord, online, recordsVerified, state, candidatePrintIds: ids, ...recoveryDiagnostics };
 }
 
 export function recoveredPrintResult(intent) {
