@@ -10,6 +10,7 @@ import {
 import { buildSelectDeviceUrl, parsePrintRecord } from './finishPrintExecution.js';
 import { apiPost } from './apiSession.js';
 import { tryApiPrinterControl } from './apiPrinterControl.js';
+import { pendingPrintForPrinter, reconcileConfirmedPrinterState } from './printerPrintState.js';
 
 const PRINT_RECORD_DETAIL_PATH = '/api/cxy/v3/print/record/detail';
 const PRINT_SET_STATE_PATH = '/api/cxy/v2/print/setState';
@@ -128,18 +129,21 @@ export function parsePrinterTelemetry(printer, attributesPayload, timeseriesPayl
       progress,
       connect: finiteNumber(attributes.connect, null),
       active: attributes.active ?? null,
-      lastTelemetryUpdate: latestAttributeTimestamp(attributesPayload?.result)
+      lastTelemetryUpdate: latestAttributeTimestamp(attributesPayload?.result),
+      stateUpdatedAt: latestRecordTimestamp(attributesPayload?.result, ['state']),
+      printIdentityUpdatedAt
     }
   };
 }
 
-export async function readPrinterStatuses(knownPrinters = []) {
-  const list = await apiPost(LIMIT_DEVICE_LIST_PATH, {});
+export async function readPrinterStatuses(knownPrinters = [], { pendingPrint = null, post = apiPost } = {}) {
+  const list = await post(LIMIT_DEVICE_LIST_PATH, {});
   if (list.ok && Array.isArray(list.result?.limitList)) {
+    const inventory = parsePrinterResponse({ code: 0, result: list.result });
     const statuses = [];
     let complete = true;
     for (const listed of list.result.limitList) {
-      const response = await apiPost('/api/rest/print/cluster/devices/getDeviceDetail', { dn: listed.deviceName });
+      const response = await post('/api/rest/print/cluster/devices/getDeviceDetail', { dn: listed.deviceName });
       const detail = response.result;
       if (!response.ok || !Array.isArray(detail?.iotAttr) || !Array.isArray(detail?.iotTelemetry)) { complete = false; break; }
       const [printer] = parsePrinterResponse({ code: 0, result: { limitList: [detail] } });
@@ -148,13 +152,15 @@ export async function readPrinterStatuses(knownPrinters = []) {
       if (Number(detail.deviceState) === -1 || attributes.active === false) printer.connectionState = 0;
       else if (attributes.active === true) printer.connectionState = 1;
       const timeseries = Object.fromEntries(detail.iotTelemetry.filter((item) => item?.key).map((item) => [item.key, [{ value: item.value, ts: item.lastUpdateTs }]]));
-      const printId = String(attributes.printId || detail.latestPrintId || detail.givenPrintId || '');
-      let record = null;
-      if (printId && printer.connectionState !== 0 && !(printer.idleState === 0 && ![1, 5].includes(Number(attributes.state)))) {
-        const result = await apiPost(PRINT_RECORD_DETAIL_PATH, { id: printId });
-        if (result.ok) record = parsePrintRecord({ code: 0, result: result.result });
-      }
-      statuses.push({ ...parsePrinterTelemetry(printer, { result: detail.iotAttr }, { result: timeseries }, record), execution: { channel: 'api', label: 'API', fallbackUsed: false } });
+      const pending = pendingPrintForPrinter(printer, pendingPrint, inventory, knownPrinters);
+      const printId = String(pending?.printId || attributes.printId || detail.latestPrintId || detail.givenPrintId || '');
+      const shouldReadRecord = pending || (printer.connectionState !== 0 && !(printer.idleState === 0 && ![1, 5].includes(Number(attributes.state))));
+      const query = await readStatusPrintRecord(shouldReadRecord ? printId : '', async (id) => {
+        const result = await post(PRINT_RECORD_DETAIL_PATH, { id });
+        return result.ok ? { code: 0, result: result.result } : null;
+      });
+      const status = parsePrinterTelemetry(printer, { result: detail.iotAttr }, { result: timeseries }, pending ? null : query.record);
+      statuses.push({ ...reconcileConfirmedPrinterState(status, pending, query.record, { attributes, ...query }), execution: { channel: 'api', label: 'API', fallbackUsed: false } });
     }
     if (complete) return statuses;
   }
@@ -171,19 +177,17 @@ export async function readPrinterStatuses(knownPrinters = []) {
           requestApiFirstJson(page, `/api/rest/iotrouter/${encodeURIComponent(printer.telemetryId)}/values/timeseries`, null, headers, 'GET')
         ]);
         const attributeMap = recordsByKey(attributes?.result);
-        const printId = String(attributeMap.printId || '').trim();
+        const pending = pendingPrintForPrinter(printer, pendingPrint, printers, knownPrinters);
+        const printId = String(pending?.printId || attributeMap.printId || '').trim();
         const connectionState = finiteNumber(printer.connectionState, attributeMap.connect, null);
         const telemetryState = finiteNumber(attributeMap.state, null);
         const inactive = connectionState !== 0
           && finiteNumber(printer.idleState, null) === 0
           && ![1, 5].includes(telemetryState);
-        let printRecord = null;
-        if (printId && connectionState !== 0 && !inactive) {
-          const detail = await requestApiFirstJson(page, PRINT_RECORD_DETAIL_PATH, { id: printId }, headers, 'POST')
-            .catch(() => null);
-          if (detail?.code === 0 && detail.result) printRecord = parsePrintRecord(detail);
-        }
-        statuses.push(parsePrinterTelemetry(printer, attributes, timeseries, printRecord));
+        const query = await readStatusPrintRecord(pending || (connectionState !== 0 && !inactive) ? printId : '',
+          (id) => requestApiFirstJson(page, PRINT_RECORD_DETAIL_PATH, { id }, headers, 'POST'));
+        const status = parsePrinterTelemetry(printer, attributes, timeseries, pending ? null : query.record);
+        statuses.push(reconcileConfirmedPrinterState(status, pending, query.record, { attributes: attributeMap, ...query }));
       } catch (error) {
         statuses.push({
           ...parsePrinterTelemetry(printer, null, null),
@@ -196,6 +200,17 @@ export async function readPrinterStatuses(knownPrinters = []) {
     }
     return statuses;
   }, knownPrinters, { parallel: true });
+}
+
+async function readStatusPrintRecord(printId, read) {
+  if (!printId) return { record: null, queryStatus: 'not-requested', queriedAt: new Date().toISOString() };
+  try {
+    const response = await read(printId);
+    const record = parsePrintRecord(response);
+    return { record, queryStatus: 'verified', queriedAt: new Date().toISOString() };
+  } catch {
+    return { record: null, queryStatus: 'unavailable', queriedAt: new Date().toISOString() };
+  }
 }
 
 export async function controlPrinter({ printerName, action, knownPrinters = [] }) {

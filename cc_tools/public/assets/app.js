@@ -1533,7 +1533,7 @@ function renderFinishPrinterStatuses() {
   }
   fields.finishPrinterStatusList.innerHTML = printers.map((printer) => {
     const progress = Math.min(100, Math.max(0, Number(printer.progress) || 0));
-    const idle = Number(printer.state) === 0;
+    const idle = printer.state !== null && printer.state !== undefined && Number(printer.state) === 0;
     const hasError = printer.state === 3 || Number(printer.printError) > 0 || Boolean(printer.error);
     const successfullyFinished = Number(printer.state) === 2 && !hasError;
     const uncertainSubmission = Boolean(printer.submissionIntent?.uncertain);
@@ -1543,13 +1543,18 @@ function renderFinishPrinterStatuses() {
     const canSelectGcode = !printer.pending && !uncertainSubmission && !disconnected && idle;
     const stateClass = disconnected
       ? 'is-offline'
+      : printer.stateUncertain ? 'is-uncertain'
       : hasError
       ? 'is-error'
       : printer.active ? 'is-printing' : successfullyFinished ? 'is-success' : 'is-idle';
     const showProgress = printer.active || successfullyFinished;
+    const progressKnown = printer.progress !== null && printer.progress !== undefined && Number.isFinite(Number(printer.progress));
+    const remainingKnown = printer.remainingSeconds !== null && printer.remainingSeconds !== undefined;
+    const warning = printer.diagnostics?.printStatus?.code
+      ? '<span class="finish-printer-warning-badge" title="El registro de impresión y los datos del dispositivo requieren contraste. Consulta Estado de impresoras en los logs.">Datos discrepantes</span>' : '';
     const progressMarkup = showProgress
-      ? `<span style="width:${progress}%"></span><strong><small>${printer.active ? `Restante: ${escapeHtml(formatDuration(printer.remainingSeconds))}` : 'Finalizada'}</small><b>${Math.round(progress)}%</b></strong>`
-      : '<em>Sin impresión en curso</em>';
+      ? `<span style="width:${progressKnown ? progress : 0}%"></span><strong><small>${printer.active ? remainingKnown ? `Restante: ${escapeHtml(formatDuration(printer.remainingSeconds))}` : 'Tiempo por confirmar' : 'Finalizada'}</small><b>${progressKnown ? `${Math.round(progress)}%` : '—'}</b></strong>`
+      : `<em>${printer.stateUncertain ? 'Estado sin confirmar' : 'Sin impresión en curso'}</em>`;
     const pauseLabel = printer.paused ? 'Reanudar impresión' : 'Pausar impresión';
     const pauseIcon = printer.paused
       ? '<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M424.4 214.7 72.4 6.6C43.8-10.3 0 6.1 0 47.9V464c0 37.5 40.7 60.6 72.4 41.3l352-208c31.4-18.5 31.5-64.1 0-82.6z"/></svg>'
@@ -1584,8 +1589,8 @@ function renderFinishPrinterStatuses() {
       <div class="finish-printer-image">${image}</div>
       <div class="finish-printer-status-content">
         <div class="finish-printer-status-heading">
-          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}</div>
-          <div class="finish-printer-progress ${showProgress ? '' : 'is-empty'}" ${showProgress ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"` : 'role="status"'}>${progressMarkup}</div>
+          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}${warning}</div>
+          <div class="finish-printer-progress ${showProgress ? '' : 'is-empty'}" ${showProgress ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" ${progressKnown ? `aria-valuenow="${progress}"` : 'aria-valuetext="Progreso sin confirmar"'}` : 'role="status"'}>${progressMarkup}</div>
         </div>
         <div class="finish-printer-operation-row">
           ${jobMarkup}
@@ -3943,7 +3948,8 @@ function labelStatus(status) {
     failed: 'Fallido',
     error: 'Error',
     skipped: 'Sin trabajo pendiente',
-    started: 'Iniciado'
+    started: 'Iniciado',
+    diagnostic: 'Diagnóstico'
   })[status] || status || '-';
 }
 
@@ -3951,6 +3957,7 @@ function taskLabel(taskId) {
   return ({
     creality: 'Check-in diario',
     finishPrint: 'Enviar una impresión',
+    finishPrintStatus: 'Estado de impresoras',
     modelDownloads: 'Descarga de diseños',
     comments: 'Comentarios',
     modelBoosts: 'Impulsar diseños',

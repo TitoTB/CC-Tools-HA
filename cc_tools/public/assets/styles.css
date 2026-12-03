@@ -2238,6 +2238,15 @@ textarea {
   font-weight: 700;
 }
 
+.finish-printer-warning-badge,
+.finish-printer-status-card.is-uncertain .finish-printer-state {
+  color: #ffb648;
+  border: 1px solid #ffb648;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.7rem;
+}
+
 .finish-printer-error-badge {
   flex: 0 0 auto;
   min-height: 24px;

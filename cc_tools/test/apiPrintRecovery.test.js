@@ -51,16 +51,26 @@ test('recupera una impresión ya terminada para verificar la recompensa antes de
   assert.equal(result.rewardVerification.status, 'pending');
 }));
 
-for (const [label, change] of [
-  ['otro G-code', { gcodeId: 'different' }],
-  ['otra impresora', { deviceName: 'printer-b' }],
-  ['registro antiguo del mismo G-code', { printStartTime: record.printStartTime - 3600 }],
-  ['registro sin fecha', { printStartTime: 0 }],
-  ['ID distinto', { id: 'unrelated' }]
+for (const [label, change, reason] of [
+  ['otro G-code', { gcodeId: 'different' }, 'gcode-id-mismatch'],
+  ['otra impresora', { deviceName: 'printer-b' }, 'device-name-mismatch'],
+  ['registro antiguo del mismo G-code', { printStartTime: record.printStartTime - 3600 }, 'start-time-outside-window'],
+  ['registro sin fecha', { printStartTime: 0 }, 'start-time-missing-or-invalid'],
+  ['ID distinto', { id: 'unrelated' }, 'print-id-mismatch']
 ]) test(`no atribuye un envío incierto a ${label}`, () => fixture(async (options, calls) => {
   const originalPost = options.post;
   options.post = async (endpoint, body) => endpoint.endsWith('/record/detail') ? { ok: true, result: { ...record, ...change } } : originalPost(endpoint, body);
-  await assert.rejects(startApiPrint(payload, options), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
+  await assert.rejects(startApiPrint(payload, options), (error) => {
+    assert.equal(error.code, 'FINISH_PRINT_SUBMISSION_UNCERTAIN');
+    const diagnostic = JSON.parse(error.technical);
+    assert.deepEqual(diagnostic.intent, { deviceName: payload.deviceName, gcodeId: payload.gcodeId, startedAt });
+    assert.deepEqual(diagnostic.candidates[0].rejectionReasons, [reason]);
+    assert.equal(diagnostic.candidates[0].matchesIntent, false);
+    assert.equal(diagnostic.candidates[0].active, true);
+    assert.equal(diagnostic.printer.telemetryState, 1);
+    assert.deepEqual(error.diagnostics.submissionRecovery, diagnostic);
+    return true;
+  });
   assert.equal((await readPrintIntent(payload.deviceName, options.directory)).accepted, undefined);
   assert.ok(calls.every((call) => !call.endpoint.endsWith('addSingleTask')));
 }));
@@ -109,7 +119,39 @@ test('un registro consultado con error impide liberar incluso si la telemetría 
     ? { ok: true, result: { ...device, idleState: 0, iotAttr: [{ key: 'active', value: true }, { key: 'state', value: 0 }, { key: 'printId', value: 'unknown' }] } }
     : { ok: false, reason: 'NETWORK_ERROR' };
   const status = await printIntentStatus(payload.deviceName, options.directory);
-  await assert.rejects(resolvePrintIntent(payload.deviceName, status.revision, options), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
+  await assert.rejects(resolvePrintIntent(payload.deviceName, status.revision, options), (error) => {
+    const diagnostic = error.diagnostics.submissionRecovery;
+    assert.equal(diagnostic.reason, 'idle-not-confirmed');
+    assert.deepEqual(diagnostic.candidates[0], { requestedPrintId: 'unknown', verified: false, rejectionReasons: ['record-request-failed'], responseCode: null });
+    assert.equal(error.execution.channel, 'api');
+    return true;
+  });
+}));
+
+test('el diagnóstico explica varios motivos de descarte sin incluir la respuesta completa de la API', () => fixture(async (options) => {
+  options.post = async (endpoint) => endpoint.endsWith('getDeviceDetail')
+    ? { ok: true, result: { ...device, privateHeader: 'secret-fixture', iotAttr: [...device.iotAttr, { key: 'token', value: 'secret-fixture' }] } }
+    : { ok: true, result: { ...record, gcodeId: '', printStartTime: record.printStartTime - 86400, token: 'secret-fixture', gcodeInfo: { name: 'private-file-fixture' } } };
+  await assert.rejects(startApiPrint(payload, options), (error) => {
+    const diagnostic = error.diagnostics.submissionRecovery;
+    assert.deepEqual(diagnostic.candidates[0].rejectionReasons, ['gcode-id-missing', 'start-time-outside-window']);
+    assert.equal(diagnostic.candidates[0].startOffsetMs, -86400000);
+    assert.equal(diagnostic.printer.hasActiveRecord, true);
+    assert.equal(diagnostic.idle, false);
+    assert.doesNotMatch(error.technical, /secret-fixture|private-file-fixture|privateHeader|token/);
+    return true;
+  });
+}));
+
+test('un registro sin contenido genera un diagnóstico de lectura sin liberar el intento', () => fixture(async (options) => {
+  const originalPost = options.post;
+  options.post = async (endpoint, body) => endpoint.endsWith('/record/detail') ? { ok: true, result: null } : originalPost(endpoint, body);
+  await assert.rejects(startApiPrint(payload, options), (error) => {
+    assert.deepEqual(error.diagnostics.submissionRecovery.candidates[0].rejectionReasons, ['record-parse-failed']);
+    assert.equal(error.diagnostics.submissionRecovery.recordsVerified, false);
+    return true;
+  });
+  assert.ok(await readPrintIntent(payload.deviceName, options.directory));
 }));
 
 test('un registro activo de otro G-code impide liberar aunque la telemetría indique inactividad', () => fixture(async (options) => {
