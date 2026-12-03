@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.53
+
+- Recupera por API los envíos de impresión sin confirmar cuando identifica un único registro del mismo dispositivo, G-code y momento del intento. Retoma el seguimiento y la verificación de puntos sin volver a enviar la impresión.
+- Muestra los envíos inciertos en «Mis impresoras» y habilita «Resolver envío pendiente». Permite recuperar el seguimiento o liberar explícitamente el intento tras comprobar por API que la impresora está conectada e inactiva. Conserva el bloqueo ante actividad, desconexión, datos ambiguos o errores de consulta.
+- Protege las operaciones simultáneas sobre una impresora, actualiza los intentos de forma atómica y distingue los rechazos explícitos de las respuestas de envío inciertas. Añade el motivo y la fase de recuperación al diagnóstico técnico.
+- Resuelve por API los diseños favoritos pendientes consultando sus autores verificados, también cuando no aparecen entre las recomendaciones recientes. Mantiene la prioridad de favoritos y el filtro de categorías sin descargar modelos ajenos a la selección.
+- Acepta los cambios de idioma de las URL del catálogo en el respaldo Playwright cuando siguen apuntando a la misma categoría y registra las URL solicitada y final si la navegación falla.
+- Actualiza el indicador de puntos del registro inicial de una impresión cuando su verificación posterior confirma el resultado, también en los logs ya guardados, sin duplicar impresiones en los contadores.
+- Corrige la posición y los colores de las casillas de notificación de «Dar me gusta» y «Añadir a la colección».
+
 ## 1.0.52
 
 - Distingue la publicación confirmada de un comentario y la acreditación de su recompensa. Los indicadores reconocen también publicaciones guardadas en los logs anteriores.

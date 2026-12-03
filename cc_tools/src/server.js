@@ -32,6 +32,9 @@ import { dailyPrintRewardCount, mergePointsState, readPointsSummary, readApiPoin
 import { startCommentRewardMonitor, stopCommentRewardMonitor } from './commentRewardMonitor.js';
 import { discoverGcodeFiles, discoverGcodeLibrary, discoverPrinters } from './finishPrintDiscovery.js';
 import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
+import { printIntentStatus, resolvePrintIntent } from './apiPrintIntents.js';
+import { parsePrintRecord } from './finishPrintExecution.js';
+import { applyStartedVirtualPrint } from './finishPrintTask.js';
 import {
   recoverStalePendingFinishPrint,
   startFinishPrintMonitor,
@@ -511,6 +514,7 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
         status.canStop = Boolean(status.telemetryId);
         if (!status.gcodeName) status.gcodeName = pending.file?.name || '';
       }
+      status.submissionIntent = await printIntentStatus(status.deviceName);
     }
     if (changed) {
       task.printerProfiles = profiles;
@@ -533,6 +537,30 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
   const printerName = String(req.body?.printerName || '').trim();
   try {
     const config = await readConfig();
+    if (action === 'resolve') {
+      const task = config.tasks.finishPrint;
+      if (task.pendingVerification?.printId || schedulerState().running) {
+        return res.status(409).json({ ok: false, error: 'FINISH_PRINT_VERIFICATION_PENDING', message: 'Hay una ejecución o una impresión en seguimiento. Espera a que termine antes de resolver el envío.' });
+      }
+      const deviceName = String(req.body?.deviceName || '').trim();
+      if (!deviceName) return res.status(400).json({ ok: false, message: 'Actualiza el estado de la impresora.' });
+      const resolution = await resolvePrintIntent(deviceName, String(req.body?.intentRevision || ''), { parseRecord: parsePrintRecord });
+      const finishedAt = new Date().toISOString();
+      const profile = normalizeFinishPrintProfiles(task).find((item) => item.printerDeviceName === deviceName);
+      const message = resolution.recovered
+        ? `Seguimiento de impresión recuperado por API: ${resolution.result.file.name}. No se envió otra impresión.`
+        : `Envío pendiente liberado manualmente: ${resolution.file.name}. Impresora conectada e inactiva comprobada por API.`;
+      const details = resolution.recovered
+        ? { ...resolution.result, printerName, printerProfileId: profile?.id || '', manualSelection: true }
+        : { controlAction: 'resolve', deviceName, printerName, releasedPending: true, file: resolution.file, execution: { channel: 'api', label: 'API', fallbackUsed: false }, resolution: resolution.inspection };
+      if (resolution.recovered) applyStartedVirtualPrint(task, { details }, 'manual');
+      task.lastRunAt = finishedAt;
+      task.lastStatus = resolution.recovered ? 'success' : 'failed';
+      task.lastMessage = message;
+      await writeConfig(config);
+      await appendRun({ taskId: 'finishPrint', source: 'manual', status: task.lastStatus, message, finishedAt, details });
+      return res.json({ ok: true, action, recovered: Boolean(resolution.recovered), releasedPending: Boolean(resolution.released), message });
+    }
     if (action === 'kill') {
       const task = config.tasks.finishPrint;
       const pending = task.pendingVerification;

@@ -1,0 +1,128 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { apiPost } from './apiSession.js';
+
+const locks = new Set();
+export const apiPrintExecution = { channel: 'api', label: 'API', fallbackUsed: false };
+export const printIntentsDirectory = () => path.join(process.env.CCTOOLS_DATA_DIR || path.resolve('data'), 'api-print-intents');
+const filename = (deviceName, directory) => path.join(directory, `${crypto.createHash('sha256').update(deviceName).digest('hex')}.json`);
+export const printIntentRevision = (intent) => crypto.createHash('sha256').update(JSON.stringify(intent)).digest('hex');
+
+export function printIntentError(reason, message, context = {}) {
+  return Object.assign(new Error(message), {
+    code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN', execution: apiPrintExecution,
+    technical: JSON.stringify({ phase: 'submission-recovery', reason, ...context })
+  });
+}
+
+export async function withPrintIntentLock(deviceName, directory, callback) {
+  const key = filename(deviceName, directory);
+  if (locks.has(key)) throw printIntentError('submission-in-progress', 'Hay una operación de impresión en curso para esta impresora. Espera a que termine.');
+  locks.add(key);
+  try { return await callback(); } finally { locks.delete(key); }
+}
+
+export async function readPrintIntent(deviceName, directory = printIntentsDirectory()) {
+  if (!deviceName) return null;
+  try {
+    const intent = JSON.parse(await fs.readFile(filename(deviceName, directory), 'utf8'));
+    if (intent?.payload?.deviceName !== deviceName || !intent.payload.gcodeId || !Number.isFinite(Date.parse(intent.startedAt))) throw new Error('invalid intent');
+    return intent;
+  } catch (cause) {
+    if (cause.code === 'ENOENT') return null;
+    throw printIntentError('invalid-intent', 'No se pudo leer el intento anterior. No se enviará otra impresión.');
+  }
+}
+
+export async function writePrintIntent(intent, directory = printIntentsDirectory(), { create = false } = {}) {
+  await fs.mkdir(directory, { recursive: true });
+  const target = filename(intent.payload.deviceName, directory);
+  if (create) return fs.writeFile(target, JSON.stringify(intent), { flag: 'wx', mode: 0o600 });
+  const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(intent), { mode: 0o600 });
+    await fs.rename(temporary, target);
+  } finally { await fs.rm(temporary, { force: true }); }
+}
+
+export async function removePrintIntent(deviceName, directory = printIntentsDirectory()) {
+  await fs.rm(filename(deviceName, directory), { force: true });
+}
+
+export async function printIntentStatus(deviceName, directory = printIntentsDirectory()) {
+  const intent = await readPrintIntent(deviceName, directory);
+  if (!intent || intent.accepted?.printId) return null;
+  return { revision: printIntentRevision(intent), startedAt: intent.startedAt, fileName: intent.payload.taskName || '', uncertain: true };
+}
+
+function finite(value) {
+  return value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+
+// Only inspect IDs reported by this device. A matching filename alone never proves identity.
+export async function inspectPrintIntent(intent, { post = apiPost, parseRecord }) {
+  const deviceName = intent.payload.deviceName;
+  const response = await post('/api/rest/print/cluster/devices/getDeviceDetail', { dn: deviceName });
+  const detail = response.result;
+  if (!response.ok || !Array.isArray(detail?.iotAttr) || (detail.deviceName && detail.deviceName !== deviceName)) {
+    throw printIntentError('device-unavailable', 'No se pudo comprobar la impresora por API. El intento sigue protegido.', { deviceName });
+  }
+  const attributes = Object.fromEntries(detail.iotAttr.filter((item) => item?.key).map((item) => [item.key, item.value]));
+  const connection = finite(attributes.connect ?? detail.connect ?? detail.connectionState);
+  const offline = finite(detail.deviceState) === -1 || attributes.active === false || connection === 0;
+  const online = !offline && (attributes.active === true || connection === 1);
+  const state = finite(attributes.state);
+  const idle = online && state !== null && ![1, 5].includes(state) && (state === 0 || finite(detail.idleState) === 0);
+  const ids = [...new Set([attributes.printId, detail.givenPrintId, detail.latestPrintId].filter(Boolean).map(String))];
+  const matches = [];
+  let recordsVerified = true;
+  let hasActiveRecord = false;
+  for (const id of ids) {
+    const result = await post('/api/cxy/v3/print/record/detail', { id });
+    if (!result.ok) { recordsVerified = false; continue; }
+    let record;
+    try { record = parseRecord({ code: 0, result: result.result }); }
+    catch { recordsVerified = false; continue; }
+    if (record.active) hasActiveRecord = true;
+    const rawTime = Number(record.printStartTime);
+    const startedAt = rawTime < 1e12 ? rawTime * 1000 : rawTime;
+    const offset = startedAt - Date.parse(intent.startedAt);
+    const recordDevice = record.diagnostics?.deviceName;
+    if (record.printId === id && record.gcodeId === String(intent.payload.gcodeId)
+      && (!recordDevice || recordDevice === deviceName)
+      && rawTime > 0 && offset >= -120000 && offset <= 300000) matches.push(record);
+  }
+  if (matches.length > 1) throw printIntentError('ambiguous-records', 'Hay varios registros compatibles con el envío. El intento sigue protegido.', { deviceName, printIds: matches.map((record) => record.printId) });
+  return { record: matches[0] || null, idle: idle && !hasActiveRecord, online, recordsVerified, state, candidatePrintIds: ids };
+}
+
+export function recoveredPrintResult(intent) {
+  return { ...intent.accepted, file: { id: intent.payload.gcodeId, name: intent.payload.taskName },
+    execution: apiPrintExecution, rewardVerification: { status: 'pending', before: intent.rewardBefore },
+    recoveredSubmission: true, submissionStartedAt: intent.startedAt };
+}
+
+export async function recoverUncertainPrint(intent, { directory = printIntentsDirectory(), ...options }) {
+  const inspection = await inspectPrintIntent(intent, options);
+  if (!inspection.record) return { inspection, result: null };
+  const recovered = { ...intent, accepted: { printId: inspection.record.printId, taskId: '', taskName: intent.payload.taskName }, recoveredAt: new Date().toISOString() };
+  await writePrintIntent(recovered, directory);
+  return { inspection, result: recoveredPrintResult(recovered) };
+}
+
+// Explicit local release only: no print, stop or delete command is sent to Creality Cloud.
+export async function resolvePrintIntent(deviceName, revision, { directory = printIntentsDirectory(), post = apiPost, parseRecord, now = Date.now() } = {}) {
+  return withPrintIntentLock(deviceName, directory, async () => {
+    const intent = await readPrintIntent(deviceName, directory);
+    if (!intent || intent.accepted?.printId || !revision || printIntentRevision(intent) !== revision) {
+      throw printIntentError('intent-changed', 'El intento ha cambiado. Actualiza el estado de las impresoras.');
+    }
+    if (now - Date.parse(intent.startedAt) < 120000) throw printIntentError('submission-too-recent', 'El envío aún puede estar en curso. Espera dos minutos antes de resolverlo.');
+    const { inspection, result } = await recoverUncertainPrint(intent, { directory, post, parseRecord });
+    if (result) return { recovered: true, result };
+    if (!inspection.idle || !inspection.recordsVerified) throw printIntentError('idle-not-confirmed', 'No se ha confirmado que la impresora esté conectada e inactiva. No se liberará el intento.', inspection);
+    await removePrintIntent(deviceName, directory);
+    return { released: true, file: { id: intent.payload.gcodeId, name: intent.payload.taskName }, inspection };
+  });
+}

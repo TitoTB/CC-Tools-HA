@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startApiPrint } from '../src/apiPrint.js';
+import { readPrintIntent } from '../src/apiPrintIntents.js';
 
 const payload = { deviceName: 'test-printer', gcodeId: 'test-gcode', taskName: 'test.gcode', printCount: 1 };
 const callbacks = {
@@ -36,7 +37,8 @@ test('respuesta perdida bloquea duplicados incluso en otro intento', async () =>
   let starts = 0;
   const options = { ...callbacks, directory, post: async (endpoint) => {
     if (endpoint.endsWith('checkGcodePrintDevice')) return { ok: true, result: { printable: 1 } };
-    starts++; return { ok: false, reason: 'NETWORK_ERROR' };
+    if (endpoint.endsWith('addSingleTask')) starts++;
+    return { ok: false, reason: 'NETWORK_ERROR' };
   } };
   try {
     await assert.rejects(startApiPrint(payload, options), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
@@ -44,3 +46,15 @@ test('respuesta perdida bloquea duplicados incluso en otro intento', async () =>
     assert.equal(starts, 1);
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
+
+for (const rejection of [{ ok: false, reason: 'API_ERROR', code: 400 }, { ok: true, result: { errCode: 7 } }]) {
+  test(`un rechazo explícito ${JSON.stringify(rejection)} no deja un envío incierto permanente`, async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-print-rejected-'));
+    try {
+      const options = { ...callbacks, directory, post: async (endpoint) => endpoint.endsWith('checkGcodePrintDevice')
+        ? { ok: true, result: { printable: 1 } } : rejection };
+      await assert.rejects(startApiPrint(payload, options), { code: 'FINISH_PRINT_TASK_REJECTED' });
+      assert.equal(await readPrintIntent(payload.deviceName, directory), null);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  });
+}

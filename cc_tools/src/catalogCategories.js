@@ -17,6 +17,16 @@ export function catalogCategoryUrl(name = '') {
   return `https://www.crealitycloud.com/es/model-category/${slug}`;
 }
 
+export function sameCatalogCategoryUrl(actual, requested) {
+  try {
+    const urls = [new URL(actual), new URL(requested)];
+    if (urls.some(url => url.protocol !== 'https:' || !['www.crealitycloud.com', 'crealitycloud.com'].includes(url.hostname) || url.port || url.username || url.password)) return false;
+    const category = url => url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?model-category\/([a-z0-9-]+)\/?$/i)?.[1];
+    const expected = category(urls[1]);
+    return Boolean(expected && category(urls[0]) === expected);
+  } catch { return false; }
+}
+
 export async function readCatalogCategoryFilter(categories, post = apiPost) {
   if (!categories.length) return null;
   const response = await post('/api/cxy/v2/common/categoryList', { type: 7 });

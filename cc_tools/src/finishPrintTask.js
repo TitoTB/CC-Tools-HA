@@ -53,7 +53,9 @@ export async function startVirtualPrint(taskConfig = {}) {
     });
     return {
       success: true,
-      message: `Impresión iniciada: ${file.name}`,
+      message: execution.recoveredSubmission
+        ? `Seguimiento de impresión recuperado por API: ${execution.file?.name || file.name}. No se envió otra impresión.`
+        : `Impresión iniciada: ${file.name}`,
       details: {
         ...execution,
         printerProfileId: taskConfig.activePrinterProfileId || '',
@@ -120,7 +122,7 @@ export function applyStartedVirtualPrint(finishPrint, result, source = 'manual',
     ...(details.manualSelection === true ? { manualSelection: true } : {}),
     timezone: finishPrint.timezone || 'Europe/Madrid',
     rewardBefore: details.rewardVerification?.before || null,
-    startedAt: startedAt.toISOString(),
+    startedAt: details.submissionStartedAt || startedAt.toISOString(),
     nextCheckAt: new Date(startedAt.getTime() + 5 * 60 * 1000).toISOString(),
     lastCheckedAt: '',
     verificationAttempts: 0

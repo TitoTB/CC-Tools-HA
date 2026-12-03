@@ -1,7 +1,7 @@
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
-import { modelSlugFromUrl } from './modelIdentity.js';
 import { readCatalogCategoryFilter, catalogCategoryForModel } from './catalogCategories.js';
+import { hasApiCategoryMetadata, matchesApiFavorite as matchesFavorite, resolveApiDiscoveryFavorites } from './apiFavoriteResolution.js';
 
 export async function discoverApiDesigns({ limit, ownUserId, categories, previous, excluded, favorites = [], saveFiles, recordDesign, quarantine }) {
   if (!ownUserId) return { fallbackReason: 'API_OWNER_UNKNOWN' };
@@ -13,9 +13,9 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   if (categories.length && !categoryFilter) return { fallbackReason: 'API_CATALOG_CATEGORIES_UNAVAILABLE' };
   const response = await apiPost('/api/cxy/v3/model/recommendv4', { limit: 100, isFree: true });
   if (!response.ok || !Array.isArray(response.result?.list)) return { fallbackReason: `API_CATALOG_${response.reason || 'INVALID'}` };
-  const seenIds = new Set(previous.filter((item) => item.indexedOnly !== true).map((item) => String(item.modelGroupId || '')));
+  const seenIds = new Set([...previous.filter((item) => item.indexedOnly !== true), ...excluded].map((item) => String(item.modelGroupId || '')).filter(Boolean));
   const seenUrls = new Set([...previous.filter((item) => item.indexedOnly !== true), ...excluded].map((item) => String(item.url || '').split('?')[0]));
-  const pendingFavorites = favorites.filter((item) => !seenUrls.has(String(item.url || '').split('?')[0]));
+  const pendingFavorites = favorites.filter((item) => !seenUrls.has(String(item.url || '').split('?')[0]) && !seenIds.has(String(item.modelGroupId || '')));
   const pool = response.result.list.map((item) => item.model || item);
   const cloudUsed = [];
   let historyComplete = false;
@@ -30,19 +30,13 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   pool.push(...cloudUsed.filter((model) => pendingFavorites.some((favorite) => matchesFavorite(model, favorite))));
   const cloudUsedIds = new Set(cloudUsed.map((item) => String(item.id)));
   const alreadyApplied = [];
-  let ordered = orderApiDiscoveryModels(pool, pendingFavorites);
-  for (let page = 1; ordered.unresolved.length && page <= 10; page += 1) {
-    const used = await apiPost('/api/cxy/v3/model/listUsed', { page, pageSize: 100, keyword: '' });
-    if (!used.ok || !Array.isArray(used.result?.list)) break;
-    pool.push(...used.result.list.map((item) => item.model || item));
-    ordered = orderApiDiscoveryModels(pool, pendingFavorites);
-    if (used.result.list.length < 100) break;
-  }
-  if (ordered.unresolved.length) return { fallbackReason: 'API_FAVORITES_REQUIRE_RESOLUTION' };
+  const resolution = await resolveApiDiscoveryFavorites(pool, pendingFavorites, { requireCategory: categories.length > 0 });
+  if (resolution.unresolved.length) return { fallbackReason: 'API_FAVORITES_REQUIRE_RESOLUTION', fallbackContext: { reason: resolution.reason, unresolvedFavorites: resolution.unresolved.length } };
+  const ordered = orderApiDiscoveryModels(resolution.models, pendingFavorites);
   for (const favorite of pendingFavorites) {
     const model = ordered.models.find((item) => matchesFavorite(item, favorite));
     if (!model?.userInfo?.userId && !model?.userId) return { fallbackReason: 'API_FAVORITE_OWNER_UNKNOWN' };
-    if (categories.length && !model?.categoryId && !model?.category?.id && !model?.categories?.length && !model?.category?.name && !model?.categoryName) return { fallbackReason: 'API_FAVORITE_CATEGORY_UNKNOWN' };
+    if (categories.length && !hasApiCategoryMetadata(model)) return { fallbackReason: 'API_FAVORITE_CATEGORY_UNKNOWN' };
   }
   const downloaded = [];
   let lastReward = null;
@@ -90,11 +84,6 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   if (!downloaded.length && alreadyApplied.length) return { result: { success: true, skipped: true, message: 'Los diseños verificables ya estaban descargados. Se registraron y se omitieron sin repetir la descarga.', screenshots: [], details: { execution, downloaded: [], alreadyApplied, failures: [] } } };
   if (!downloaded.length) return { fallbackReason: 'API_NO_VERIFIABLE_CANDIDATES' };
   return { result: { success: lastReward?.status === 'credited', message: `Diseños descargados por API: ${downloaded.length}/${limit}.`, screenshots: [], details: { execution, downloaded, alreadyApplied, failures: [], rewardVerification: lastReward } } };
-}
-
-function matchesFavorite(model, favorite) {
-  if (favorite.modelGroupId) return String(model.id) === String(favorite.modelGroupId);
-  return Boolean(model.urlAlias && modelSlugFromUrl(favorite.url) === String(model.urlAlias).toLowerCase());
 }
 
 export function orderApiDiscoveryModels(models, favorites) {

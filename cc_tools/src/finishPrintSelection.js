@@ -59,6 +59,7 @@ export function countCreditedFinishPrintRun(run) {
 
 export function isFinishPrintStartRun(run) {
   if (run?.taskId !== 'finishPrint') return false;
+  if (run?.details?.printPhase === 'result') return false;
   if (run?.details?.printRecord) return false;
   if (run?.details?.printId) return true;
   return run?.source === 'schedule' && run?.status !== 'skipped';

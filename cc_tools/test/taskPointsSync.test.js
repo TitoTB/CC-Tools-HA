@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-task-points-'));
 process.env.CCTOOLS_DATA_DIR = directory;
-const { readConfig, writeConfig, readRuns } = await import('../src/storage.js');
+const { readConfig, writeConfig, readRuns, appendRun } = await import('../src/storage.js');
 const { rememberApiSession, clearApiSession } = await import('../src/apiSession.js');
 const { runTaskNow, schedulerState } = await import('../src/scheduler.js');
 const { checkPendingFinishPrint } = await import('../src/finishPrintMonitor.js');
@@ -120,11 +120,12 @@ test('si falla la consulta de puntos, la tarea continúa y conserva el saldo ant
 
 for (const failed of [false, true]) {
   test(`sincroniza al finalizar realmente una impresión ${failed ? 'fallida' : 'acreditada'}`, async t => {
+    const printId = failed ? 'print-failed-fixture' : 'print-success-fixture';
     const calls = await setup(t, endpoint => {
       const response = wallet(endpoint, failed ? 125 : 120);
       if (response) return response;
       if (endpoint.endsWith('/print/record/detail')) return { code: 0, result: {
-        id: 'print-fixture', printState: failed ? 3 : 2, printErr: 0,
+        id: printId, printState: failed ? 3 : 2, printErr: 0,
         printStartTime: 100, printEndTime: 900, printJobTime: 800
       } };
       if (endpoint.endsWith('/task/taskResponse')) return { code: 0, result: { list: [{
@@ -134,11 +135,16 @@ for (const failed of [false, true]) {
     });
     const config = await readConfig();
     config.tasks.finishPrint.pendingVerification = {
-      printId: 'print-fixture', file: { id: 'file-fixture', name: 'fixture.gcode' },
+      printId, file: { id: 'file-fixture', name: 'fixture.gcode' },
       timezone: 'Europe/Madrid', source: 'manual', manualSelection: true,
       rewardBefore: { found: true, done: 0, valid: 10, completed: false }
     };
     await writeConfig(config);
+    await appendRun({
+      taskId: 'finishPrint', status: 'success', message: 'Impresión iniciada: fixture.gcode',
+      finishedAt: new Date(Date.now() - 60000).toISOString(),
+      details: { printId, rewardVerification: { status: 'pending' }, execution: { channel: 'api', label: 'API' } }
+    });
     const result = await checkPendingFinishPrint();
     assert.equal(result.status, failed ? 'failed_cleared' : 'credited', JSON.stringify(result));
     assert.equal(calls.filter(endpoint => endpoint.endsWith('recordListPage')).length, 1);
@@ -147,6 +153,9 @@ for (const failed of [false, true]) {
     assert.equal(updated.tasks.finishPrint.pendingVerification, null);
     const runs = await readRuns();
     assert.equal(countCreditedFinishPrintRun(runs[0]), failed ? 0 : 1);
+    const initial = runs.find(run => run.details?.printId === printId && !run.details?.printPhase);
+    assert.equal(initial.details.rewardVerification.status, failed ? 'unverified' : 'credited');
+    assert.equal(initial.details.printRecord, undefined);
   });
 }
 
