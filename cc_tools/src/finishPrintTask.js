@@ -60,6 +60,7 @@ export async function startVirtualPrint(taskConfig = {}) {
         ...execution,
         printerProfileId: taskConfig.activePrinterProfileId || '',
         printerName: taskConfig.printerName || taskConfig.printerDeviceName || '',
+        deviceName: taskConfig.printerDeviceName || '',
         ...(taskConfig.manualSelection === true ? { manualSelection: true } : {}),
         selection: {
           shuffleBag: selection.shuffleBag,
@@ -111,6 +112,8 @@ export function applyStartedVirtualPrint(finishPrint, result, source = 'manual',
   finishPrint.pendingVerification = {
     printId: details.printId,
     taskId: details.taskId,
+    ...(details.deviceName || finishPrint.printerDeviceName
+      ? { deviceName: details.deviceName || finishPrint.printerDeviceName } : {}),
     file,
     source,
     ...(details.printerProfileId || finishPrint.activePrinterProfileId

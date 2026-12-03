@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.54
+
+- «Mis impresoras» consulta por API el registro exacto de una impresión confirmada aunque los datos generales del dispositivo todavía indiquen que está inactivo. Muestra impresión o pausa según ese registro y mantiene «Desconectada» cuando el dispositivo está desconectado.
+- Si la consulta falla, la identidad no coincide o los datos no permiten confirmar el estado, muestra «Estado sin confirmar». No habilita otro envío por tratar un estado desconocido como inactivo.
+- No reutiliza el porcentaje, el tiempo restante ni los errores de una impresión anterior. Cuando esos datos todavía no se pueden asociar al trabajo actual, los muestra como pendientes de confirmar. Los controles que dependen de la telemetría permanecen deshabilitados si la identidad no está confirmada.
+- Registra las discrepancias con los estados, identificadores y fechas de ambas fuentes en «Estado de impresoras», sin repetir la misma incidencia en cada actualización ni contarla como una impresión ejecutada o fallida.
+- Guarda el dispositivo de las impresiones confirmadas y admite los seguimientos anteriores por perfil o nombre único, evitando asignarlos a otra impresora.
+- Amplía los diagnósticos de envíos inciertos: muestra por qué se descarta cada registro candidato y conserva esa información también al utilizar «Resolver envío pendiente», sin incluir respuestas completas ni credenciales.
+
 ## 1.0.53
 
 - Recupera por API los envíos de impresión sin confirmar cuando identifica un único registro del mismo dispositivo, G-code y momento del intento. Retoma el seguimiento y la verificación de puntos sin volver a enviar la impresión.

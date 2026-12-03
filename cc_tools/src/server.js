@@ -35,6 +35,7 @@ import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
 import { printIntentStatus, resolvePrintIntent } from './apiPrintIntents.js';
 import { parsePrintRecord } from './finishPrintExecution.js';
 import { applyStartedVirtualPrint } from './finishPrintTask.js';
+import { logPrinterStatusDiscrepancies } from './printerStatusDiagnostics.js';
 import {
   recoverStalePendingFinishPrint,
   startFinishPrintMonitor,
@@ -484,7 +485,7 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
     const config = await readConfig();
     const task = config.tasks.finishPrint;
     const profiles = normalizeFinishPrintProfiles(task);
-    const statuses = await readPrinterStatuses(finishPrintKnownPrinters(profiles, task));
+    const statuses = await readPrinterStatuses(finishPrintKnownPrinters(profiles, task), { pendingPrint: task.pendingVerification });
     let changed = false;
     for (const status of statuses) {
       const profile = profiles.find((item) => item.printerName === status.printerName
@@ -506,12 +507,15 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
       }
       const pending = task.pendingVerification;
       status.pending = Boolean(pending?.printId && (
-        pending.printId === status.printId
-        || pending.printerProfileId === status.printerProfileId
-        || pending.printerName === status.printerName
+        status.diagnostics?.printStatus?.expectedPrintId === pending.printId
+        || pending.printId === status.printId
+        || (pending.deviceName && pending.deviceName === status.deviceName)
+        || (pending.printerProfileId && pending.printerProfileId === status.printerProfileId)
+        || (!pending.deviceName && !pending.printerProfileId && pending.printerName === status.printerName
+          && statuses.filter((item) => item.printerName === pending.printerName).length === 1)
       ));
       if (status.pending) {
-        status.canStop = Boolean(status.telemetryId);
+        status.canStop = status.controlIdentityConfirmed === false ? false : Boolean(status.telemetryId);
         if (!status.gcodeName) status.gcodeName = pending.file?.name || '';
       }
       status.submissionIntent = await printIntentStatus(status.deviceName);
@@ -520,6 +524,7 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
       task.printerProfiles = profiles;
       await writeConfig(config);
     }
+    await logPrinterStatusDiscrepancies(statuses);
     res.json({ ok: true, printers: statuses, pendingVerification: task.pendingVerification || null });
   } catch (error) {
     if (error.code === 'LOGIN_REQUIRED') await pauseForLoginAndNotify('finishPrintStatus', error);
@@ -551,7 +556,7 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
         ? `Seguimiento de impresión recuperado por API: ${resolution.result.file.name}. No se envió otra impresión.`
         : `Envío pendiente liberado manualmente: ${resolution.file.name}. Impresora conectada e inactiva comprobada por API.`;
       const details = resolution.recovered
-        ? { ...resolution.result, printerName, printerProfileId: profile?.id || '', manualSelection: true }
+        ? { ...resolution.result, deviceName, printerName, printerProfileId: profile?.id || '', manualSelection: true }
         : { controlAction: 'resolve', deviceName, printerName, releasedPending: true, file: resolution.file, execution: { channel: 'api', label: 'API', fallbackUsed: false }, resolution: resolution.inspection };
       if (resolution.recovered) applyStartedVirtualPrint(task, { details }, 'manual');
       task.lastRunAt = finishedAt;
@@ -701,6 +706,7 @@ function finishPrintKnownPrinters(profiles, task = {}) {
     || ''
   ).trim();
   return (Array.isArray(profiles) ? profiles : []).map((profile) => ({
+    profileId: profile.id,
     name: profile.printerName,
     deviceId: profile.printerDeviceId,
     deviceName: profile.printerDeviceName,
