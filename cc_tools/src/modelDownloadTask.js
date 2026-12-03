@@ -39,7 +39,7 @@ import { selectFavoriteCandidates } from './favoriteModelIndex.js';
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { discoverApiDesigns } from './apiDesignDiscovery.js';
-import { catalogCategoryUrl } from './catalogCategories.js';
+import { catalogCategoryUrl, sameCatalogCategoryUrl } from './catalogCategories.js';
 
 const CATALOG_URL = 'https://www.crealitycloud.com/es/model-category/3d-print-all';
 export const CATALOG_CATEGORIES = Object.freeze([
@@ -434,8 +434,8 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
       } finally {
         observer.stop();
       }
-    }).then((result) => ({ ...result, details: { ...result.details, execution: { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason } } })).catch((error) => {
-      error.execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason };
+    }).then((result) => ({ ...result, details: { ...result.details, execution: { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason, fallbackContext: apiDiscovery.fallbackContext } } })).catch((error) => {
+      error.execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: apiDiscovery.fallbackReason, fallbackContext: apiDiscovery.fallbackContext };
       throw error;
     });
   } finally {
@@ -481,7 +481,12 @@ async function collectCandidateModels(page, seenModels, desiredCount, observer, 
 export async function openCatalogCategory(page, observer, categoryName = '') {
   const target = catalogCategoryUrl(categoryName);
   if (!target) throw taskError('CATALOG_CATEGORY_NOT_FOUND', 'catalog', `No se reconoce la categoría "${categoryName}" del catálogo.`);
-  await page.goto(target, { waitUntil: 'domcontentloaded' });
+  try {
+    await page.goto(target, { waitUntil: 'domcontentloaded' });
+  } catch (error) {
+    error.technical = JSON.stringify({ categoryName, requestedUrl: target, finalUrl: page.url().split(/[?#]/)[0], cause: error.message });
+    throw error;
+  }
   await page.waitForTimeout(3500);
 
   const diagnostic = await inspectCrealityPageWithChallengeRecovery(page, observer, {
@@ -489,18 +494,21 @@ export async function openCatalogCategory(page, observer, categoryName = '') {
     challengeTargetUrl: target
   });
   if (diagnostic) {
+    diagnostic.technical = { original: diagnostic.technical || null, categoryName, requestedUrl: target, finalUrl: page.url().split(/[?#]/)[0] };
     const screenshot = await captureDiagnosticScreenshot(page, 'model-catalog', diagnostic.code);
     throw diagnosticError(diagnostic, screenshot);
   }
   if (!categoryName) return;
 
-  if (new URL(page.url()).pathname.replace(/\/$/, '') !== new URL(target).pathname) {
-    throw taskError(
+  if (!sameCatalogCategoryUrl(page.url(), target)) {
+    const error = taskError(
       'CATALOG_CATEGORY_NOT_FOUND',
       'catalog',
       `No se pudo abrir la categoría "${categoryName}" del catálogo.`,
       false
     );
+    error.technical = JSON.stringify({ categoryName, requestedUrl: target, finalUrl: page.url().split(/[?#]/)[0] });
+    throw error;
   }
   await page.waitForTimeout(2500);
 }

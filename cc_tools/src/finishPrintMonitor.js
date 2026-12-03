@@ -158,6 +158,8 @@ export async function checkPendingFinishPrint() {
         file,
         printerProfileId: current.printerProfileId || '',
         printerName: current.printerName || '',
+        printId: current.printId,
+        printPhase: 'result',
         printRecord: result.printRecord,
         rewardVerification: result.rewardVerification,
         execution: result.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: true },
@@ -213,6 +215,15 @@ export async function checkPendingFinishPrint() {
         freshConfig.tasks.finishPrint.lastStatus = 'failed';
         freshConfig.tasks.finishPrint.lastMessage = 'La impresión pendiente ya no existe en Creality Cloud; se liberó el bloqueo.';
         await writeConfig(freshConfig);
+        await appendRun({
+          taskId: 'finishPrint', source: current.source || 'schedule', status: 'failed',
+          message: freshConfig.tasks.finishPrint.lastMessage, finishedAt: freshConfig.tasks.finishPrint.lastRunAt,
+          details: {
+            printId: current.printId, printPhase: 'result', file: current.file || {},
+            printerProfileId: current.printerProfileId || '', printerName: current.printerName || '',
+            rewardVerification: { status: 'unverified', before: current.rewardBefore }
+          }
+        });
         return { status: 'stale_cleared', error: error.code || error.message || String(error) };
       }
       current.lastCheckedAt = new Date().toISOString();
@@ -282,6 +293,7 @@ async function finalizeFailedPrint(config, pending, result) {
       printerProfileId: pending.printerProfileId || '',
       printerName: pending.printerName || '',
       printId: pending.printId || '',
+      printPhase: 'result',
       printRecord: result.printRecord,
       pendingDiagnostics: buildPendingDiagnostics(pending)
     }
@@ -346,6 +358,8 @@ async function finalizeCompletedWithoutVerifiedReward(config, pending, result) {
       file,
       printerProfileId: pending.printerProfileId || '',
       printerName: pending.printerName || '',
+      printId: pending.printId,
+      printPhase: 'result',
       printRecord: result.printRecord,
       rewardVerification,
       verificationAttempts: Math.max(0, Number(pending.verificationAttempts) || 0)

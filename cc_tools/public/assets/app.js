@@ -1536,9 +1536,11 @@ function renderFinishPrinterStatuses() {
     const idle = Number(printer.state) === 0;
     const hasError = printer.state === 3 || Number(printer.printError) > 0 || Boolean(printer.error);
     const successfullyFinished = Number(printer.state) === 2 && !hasError;
-    const canKill = Boolean(printer.pending);
+    const uncertainSubmission = Boolean(printer.submissionIntent?.uncertain);
+    const canKill = Boolean(printer.pending) || uncertainSubmission;
+    const killLabel = uncertainSubmission ? 'Resolver envío pendiente' : 'Eliminar proceso bloqueado';
     const disconnected = printer.connected === false;
-    const canSelectGcode = !printer.pending && !disconnected && idle;
+    const canSelectGcode = !printer.pending && !uncertainSubmission && !disconnected && idle;
     const stateClass = disconnected
       ? 'is-offline'
       : hasError
@@ -1561,7 +1563,7 @@ function renderFinishPrinterStatuses() {
     const selectedFileId = files.some((file) => file.id === state.finishPrintStatusSelections[printer.printerName])
       ? state.finishPrintStatusSelections[printer.printerName]
       : '';
-    const lockedGcodeLabel = printer.gcodeName
+    const lockedGcodeLabel = uncertainSubmission ? `Envío sin confirmar: ${printer.submissionIntent.fileName}` : printer.gcodeName
       || (disconnected ? 'Impresora desconectada' : successfullyFinished ? 'Impresión finalizada' : 'Selector no disponible');
     const selectorEmptyLabel = fileState.loading
       ? 'Buscando G-code compatibles...'
@@ -1578,11 +1580,11 @@ function renderFinishPrinterStatuses() {
       </select>
     </div>`;
     const canPrint = canSelectGcode && Boolean(selectedFileId);
-    return `<article class="finish-printer-status-card ${stateClass}" data-printer-name="${escapeHtml(printer.printerName)}">
+    return `<article class="finish-printer-status-card ${stateClass}" data-printer-name="${escapeHtml(printer.printerName)}" data-device-name="${escapeHtml(printer.deviceName || '')}" data-intent-revision="${escapeHtml(printer.submissionIntent?.revision || '')}">
       <div class="finish-printer-image">${image}</div>
       <div class="finish-printer-status-content">
         <div class="finish-printer-status-heading">
-          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${printer.pending && !printer.active ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}</div>
+          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}</div>
           <div class="finish-printer-progress ${showProgress ? '' : 'is-empty'}" ${showProgress ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"` : 'role="status"'}>${progressMarkup}</div>
         </div>
         <div class="finish-printer-operation-row">
@@ -1591,7 +1593,7 @@ function renderFinishPrinterStatuses() {
             <button class="icon-action-button finish-printer-print" type="button" data-printer-print title="Imprimir ahora" aria-label="Imprimir ahora" ${canPrint ? '' : 'disabled'}><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M256 0 32 128v256l224 128 224-128V128L256 0zm0 64 160 91-160 91-160-91L256 64zm-160 147 128 73v137L96 348V211zm192 73 128-73v137l-128 73V284z"/></svg></button>
             <button class="secondary icon-action-button finish-printer-pause" type="button" data-printer-control="${printer.paused ? 'resume' : 'pause'}" title="${pauseLabel}" aria-label="${pauseLabel}" ${printer.canPause ? '' : 'disabled'}>${pauseIcon}</button>
             <button class="icon-action-button finish-printer-stop" type="button" data-printer-control="stop" title="Detener impresión" aria-label="Detener impresión" ${printer.canStop ? '' : 'disabled'}><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M0 96C0 43 43 0 96 0H352c53 0 96 43 96 96V416c0 53-43 96-96 96H96c-53 0-96-43-96-96V96z"/></svg></button>
-            <button class="icon-action-button finish-printer-kill" type="button" data-printer-control="kill" title="Eliminar proceso bloqueado" aria-label="Eliminar proceso bloqueado" ${canKill ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a9 9 0 0 0-9 9c0 3.2 1.7 6.1 4.5 7.7V22h3v-2h3v2h3v-3.3A8.9 8.9 0 0 0 21 11a9 9 0 0 0-9-9Zm-3 12a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm6 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm-4.5 3 1.5-2 1.5 2h-3Z"/></svg></button>
+            <button class="icon-action-button finish-printer-kill" type="button" data-printer-control="${uncertainSubmission ? 'resolve' : 'kill'}" title="${killLabel}" aria-label="${killLabel}" ${canKill ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a9 9 0 0 0-9 9c0 3.2 1.7 6.1 4.5 7.7V22h3v-2h3v2h3v-3.3A8.9 8.9 0 0 0 21 11a9 9 0 0 0-9-9Zm-3 12a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm6 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm-4.5 3 1.5-2 1.5 2h-3Z"/></svg></button>
           </div>
         </div>
       </div>
@@ -1645,7 +1647,9 @@ async function handleFinishPrinterStatusAction(event) {
   const printerName = card?.dataset.printerName || '';
   const action = button.dataset.printerControl;
   const labels = { pause: 'pausar', resume: 'reanudar', stop: 'detener', kill: 'eliminar el proceso pendiente de' };
-  const warning = action === 'kill'
+  const warning = action === 'resolve'
+    ? `¿Quieres resolver el envío sin confirmar de ${printerName}? Se intentará recuperar su seguimiento por API. Si no se identifica el trabajo, solo se liberará el intento si la impresora está conectada e inactiva. No se enviará ninguna impresión ni orden de parada.`
+    : action === 'kill'
     ? `¿Quieres eliminar el proceso pendiente de ${printerName}? Esto desbloqueará CC Tools, pero no enviará ninguna orden a la impresora.`
     : `¿Quieres ${labels[action]} la impresión de ${printerName}?`;
   if (!confirm(warning)) return;
@@ -1653,10 +1657,12 @@ async function handleFinishPrinterStatusAction(event) {
   try {
     const result = await api('/api/tasks/finish-print/control', {
       method: 'POST',
-      body: { printerName, action }
+      body: { printerName, action, deviceName: card?.dataset.deviceName || '', intentRevision: card?.dataset.intentRevision || '' }
     });
     toast(result.ok
-      ? action === 'kill'
+      ? action === 'resolve'
+        ? result.message
+        : action === 'kill'
         ? 'Proceso pendiente eliminado y cola de impresiones desbloqueada.'
         : action === 'stop'
         ? `Impresión detenida${result.releasedPending ? ' y bloqueo liberado' : ''}.`
@@ -3729,6 +3735,10 @@ function renderRunDetails(run) {
     const fallback = run.details.execution.fallbackUsed ? ' · respaldo activado' : '';
     items.push(`<li><strong>Canal de ejecución</strong>: ${escapeHtml(run.details.execution.label)}${fallback}</li>`);
     if (run.details.execution.fallbackReason) items.push(`<li><strong>Motivo del respaldo</strong>: ${escapeHtml(run.details.execution.fallbackReason)}</li>`);
+  }
+
+  if (run.details?.printResolution?.message) {
+    items.push(`<li><strong>Resultado final de la impresión</strong>: ${escapeHtml(run.details.printResolution.message)}</li>`);
   }
 
   for (const failure of failures) {

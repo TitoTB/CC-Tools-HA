@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { reconcilePrintRunRewards } from './printRunHistory.js';
 import path from 'path';
 import { canonicalModelUrl, modelKeyFromUrl, modelSlugFromUrl, sameModelIdentity } from './modelIdentity.js';
 import { DEFAULT_FAVORITE_PROFILE, normalizeFavoriteProfiles } from './favoriteProfiles.js';
@@ -281,15 +282,19 @@ export async function writeConfig(config) {
 }
 
 export async function readRuns() {
-  await ensureDataDirs();
-  try {
-    const raw = await fs.readFile(LOGS_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    return [];
-  }
+  return enqueue('runs', async () => {
+    await ensureDataDirs();
+    try {
+      const raw = await fs.readFile(LOGS_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      const runs = Array.isArray(parsed) ? parsed : [];
+      if (reconcilePrintRunRewards(runs)) await writeJsonAtomic(LOGS_PATH, runs);
+      return runs;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    }
+  });
 }
 
 export async function appendRun(run) {
@@ -300,6 +305,7 @@ export async function appendRun(run) {
       createdAt: new Date().toISOString(),
       ...run
     });
+    reconcilePrintRunRewards(runs);
     await writeJsonAtomic(LOGS_PATH, runs.slice(0, 200));
   });
 }
