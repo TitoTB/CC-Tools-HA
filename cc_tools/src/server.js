@@ -32,7 +32,7 @@ import { dailyPrintRewardCount, mergePointsState, readPointsSummary, readApiPoin
 import { startCommentRewardMonitor, stopCommentRewardMonitor } from './commentRewardMonitor.js';
 import { discoverGcodeFiles, discoverGcodeLibrary, discoverPrinters } from './finishPrintDiscovery.js';
 import { controlPrinter, readPrinterStatuses } from './finishPrintStatus.js';
-import { printIntentStatus, resolvePrintIntent } from './apiPrintIntents.js';
+import { printIntentStatus, resolvePrintIntent, releaseConfirmedPrintTracking } from './apiPrintIntents.js';
 import { parsePrintRecord } from './finishPrintExecution.js';
 import { applyStartedVirtualPrint } from './finishPrintTask.js';
 import { logPrinterStatusDiscrepancies } from './printerStatusDiagnostics.js';
@@ -515,6 +515,10 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
           && statuses.filter((item) => item.printerName === pending.printerName).length === 1)
       ));
       if (status.pending) {
+        if (!pending.deviceName && status.deviceName) {
+          pending.deviceName = status.deviceName;
+          changed = true;
+        }
         status.canStop = status.controlIdentityConfirmed === false ? false : Boolean(status.telemetryId);
         if (!status.gcodeName) status.gcodeName = pending.file?.name || '';
       }
@@ -567,8 +571,7 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       return res.json({ ok: true, action, recovered: Boolean(resolution.recovered), releasedPending: Boolean(resolution.released), message });
     }
     if (action === 'kill') {
-      const task = config.tasks.finishPrint;
-      const pending = task.pendingVerification;
+      const pending = config.tasks.finishPrint.pendingVerification;
       if (!pending?.printId || (pending.printerName && pending.printerName !== printerName)) {
         return res.status(409).json({
           ok: false,
@@ -576,12 +579,22 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
           message: 'No hay ningún proceso pendiente de esta impresora que se pueda eliminar.'
         });
       }
+      const profile = normalizeFinishPrintProfiles(config.tasks.finishPrint)
+        .find((item) => item.id === pending.printerProfileId || item.printerName === pending.printerName);
+      const released = await releaseConfirmedPrintTracking({ ...pending,
+        deviceName: pending.deviceName || profile?.printerDeviceName || ''
+      }, { parseRecord: parsePrintRecord });
+      const latestConfig = await readConfig();
+      if (latestConfig.tasks.finishPrint.pendingVerification?.printId !== pending.printId) {
+        return res.status(409).json({ ok: false, error: 'FINISH_PRINT_PROCESS_CHANGED', message: 'El seguimiento ha cambiado. Actualiza Mis impresoras.' });
+      }
+      const task = latestConfig.tasks.finishPrint;
       const finishedAt = new Date().toISOString();
       task.pendingVerification = null;
       task.lastRunAt = finishedAt;
       task.lastStatus = 'failed';
       task.lastMessage = `Proceso de impresión eliminado manualmente: ${pending.file?.name || pending.printId}.`;
-      await writeConfig(config);
+      await writeConfig(latestConfig);
       await appendRun({
         taskId: 'finishPrint',
         source: 'manual',
@@ -590,6 +603,11 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
         finishedAt,
         details: {
           controlAction: 'kill',
+          execution: released.execution,
+          printRecord: released.printRecord,
+          printPhase: 'result',
+          rewardVerification: { status: 'unverified' },
+          releasedIntent: released.releasedIntent,
           printerName,
           printId: pending.printId,
           releasedPending: true,

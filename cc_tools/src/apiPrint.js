@@ -1,5 +1,6 @@
 import { apiPost } from './apiSession.js';
 import { apiProgress } from './apiRewards.js';
+import { readPrintLifecycle } from './printLifecycle.js';
 import {
   printIntentsDirectory, readPrintIntent, writePrintIntent, removePrintIntent,
   withPrintIntentLock, recoverUncertainPrint, recoveredPrintResult, printIntentError
@@ -23,7 +24,10 @@ async function startLockedApiPrint(payload, { validateCheck, validateTask, parse
     }
     const response = await post('/api/cxy/v3/print/record/detail', { id: previous.accepted.printId });
     if (!response.ok) throw error('FINISH_PRINT_SUBMISSION_UNCERTAIN', 'No se pudo comprobar el trabajo anterior. No se enviará otra impresión.');
-    const record = parseRecord({ code: 0, result: response.result });
+    const record = await readPrintLifecycle(parseRecord({ code: 0, result: response.result }), {
+      printId: previous.accepted.printId, deviceName: previous.payload.deviceName,
+      gcodeId: previous.payload.gcodeId, startedAt: previous.startedAt
+    }, { post });
     if (!record.completed && !record.failed) {
       return recoveredPrintResult(previous);
     }
