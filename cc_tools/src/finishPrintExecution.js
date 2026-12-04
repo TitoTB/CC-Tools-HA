@@ -2,6 +2,7 @@ import { withAutomationBrowser } from './browserManager.js';
 import { startApiPrint } from './apiPrint.js';
 import { apiPost } from './apiSession.js';
 import { apiRewardAfter } from './apiRewards.js';
+import { readPrintLifecycle } from './printLifecycle.js';
 import {
   waitForAuthenticationHeaders,
   WORKBENCH_URL
@@ -201,7 +202,7 @@ export async function executeVirtualPrint({
   });
 }
 
-export async function verifyVirtualPrint({ printId, gcodeId, rewardBefore, timezone = 'Europe/Madrid' }) {
+export async function verifyVirtualPrint({ printId, gcodeId, deviceName, startedAt, rewardBefore, timezone = 'Europe/Madrid' }) {
   const normalizedPrintId = String(printId || '').trim();
   if (!normalizedPrintId) {
     throw executionError('FINISH_PRINT_ID_REQUIRED', 'No se guardó el identificador de la impresión pendiente.');
@@ -209,7 +210,9 @@ export async function verifyVirtualPrint({ printId, gcodeId, rewardBefore, timez
 
   const api = await apiPost(PRINT_RECORD_DETAIL_PATH, { id: normalizedPrintId });
   if (api.ok) {
-    const printRecord = parsePrintRecord({ code: 0, result: api.result });
+    const printRecord = await readPrintLifecycle(parsePrintRecord({ code: 0, result: api.result }), {
+      printId: normalizedPrintId, gcodeId, deviceName, startedAt
+    });
     const execution = { channel: 'api', label: 'API', fallbackUsed: false };
     if (printRecord.failed) return { status: 'failed', printRecord, execution };
     if (!printRecord.completed) return { status: 'printing', printRecord, execution };
@@ -228,7 +231,12 @@ export async function verifyVirtualPrint({ printId, gcodeId, rewardBefore, timez
         { id: normalizedPrintId },
         authenticationHeaders
       );
-      const printRecord = parsePrintRecord(response);
+      const printRecord = await readPrintLifecycle(parsePrintRecord(response), {
+        printId: normalizedPrintId, gcodeId, deviceName, startedAt
+      }, { post: async (endpoint, payload) => {
+        const detail = await requestJson(page, endpoint, payload, authenticationHeaders);
+        return { ok: detail?.code === 0, result: detail?.result };
+      } });
       if (printRecord.failed) {
         return { status: 'failed', printRecord };
       }

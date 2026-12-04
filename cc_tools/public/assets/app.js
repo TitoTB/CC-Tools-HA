@@ -1655,7 +1655,7 @@ async function handleFinishPrinterStatusAction(event) {
   const warning = action === 'resolve'
     ? `¿Quieres resolver el envío sin confirmar de ${printerName}? Se intentará recuperar su seguimiento por API. Si no se identifica el trabajo, solo se liberará el intento si la impresora está conectada e inactiva. No se enviará ninguna impresión ni orden de parada.`
     : action === 'kill'
-    ? `¿Quieres eliminar el proceso pendiente de ${printerName}? Esto desbloqueará CC Tools, pero no enviará ninguna orden a la impresora.`
+    ? `¿Quieres eliminar el seguimiento pendiente de ${printerName}? Se comprobará que la impresión haya terminado y se liberará también su envío guardado. No se enviará ninguna orden de parada a la impresora.`
     : `¿Quieres ${labels[action]} la impresión de ${printerName}?`;
   if (!confirm(warning)) return;
   button.disabled = true;

@@ -1,4 +1,5 @@
 import { verifyVirtualPrint } from './finishPrintExecution.js';
+import { settleConfirmedPrintIntent } from './apiPrintIntents.js';
 import { buildPrintShuffleBag } from './finishPrintSelection.js';
 import { mergePointsState } from './pointsCounter.js';
 import { refreshPointsFromApi } from './pointsSync.js';
@@ -76,6 +77,8 @@ export async function checkPendingFinishPrint() {
     const result = await verifyVirtualPrint({
       printId: pending.printId,
       gcodeId: pending.file?.id,
+      deviceName: pending.deviceName || finishPrintProfileForPending(config.tasks.finishPrint, pending)?.printerDeviceName,
+      startedAt: pending.startedAt,
       rewardBefore: pending.rewardBefore,
       timezone: pending.timezone
     });
@@ -148,6 +151,7 @@ export async function checkPendingFinishPrint() {
     const points = result.rewardVerification?.after?.pointsSummary;
     if (points) freshConfig.points = mergePointsState(freshConfig.points, points);
     await writeConfig(freshConfig);
+    await settleFinishedIntent(current, result.printRecord);
     await appendRun({
       taskId: 'finishPrint',
       source: current.source || 'schedule',
@@ -282,6 +286,7 @@ async function finalizeFailedPrint(config, pending, result) {
   config.tasks.finishPrint.lastStatus = 'failed';
   config.tasks.finishPrint.lastMessage = `La impresión ${file.name || 'G-code'} terminó en ${state.toLowerCase()}; se liberó el bloqueo.`;
   await writeConfig(config);
+  await settleFinishedIntent(pending, result.printRecord);
   await appendRun({
     taskId: 'finishPrint',
     source: pending.source || 'schedule',
@@ -348,6 +353,7 @@ async function finalizeCompletedWithoutVerifiedReward(config, pending, result) {
   const points = rewardVerification.after?.pointsSummary;
   if (points) config.points = mergePointsState(config.points, points);
   await writeConfig(config);
+  await settleFinishedIntent(pending, result.printRecord);
   await appendRun({
     taskId: 'finishPrint',
     source: pending.source || 'schedule',
@@ -376,6 +382,11 @@ export function isCompletedPendingFromPreviousDay(pending, now = new Date()) {
   if (!pending?.printId || !pending.printRecord?.completed || !pending.startedAt) return false;
   const timezone = pending.timezone || 'Europe/Madrid';
   return localDayKey(new Date(pending.startedAt), timezone) < localDayKey(now, timezone);
+}
+
+async function settleFinishedIntent(pending, record) {
+  await settleConfirmedPrintIntent(pending, record)
+    .catch((error) => console.error('[finish-print-intent]', error.message));
 }
 
 function localDayKey(date, timezone) {

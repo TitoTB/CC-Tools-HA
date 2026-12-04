@@ -131,6 +131,7 @@ export function parsePrinterTelemetry(printer, attributesPayload, timeseriesPayl
       active: attributes.active ?? null,
       lastTelemetryUpdate: latestAttributeTimestamp(attributesPayload?.result),
       stateUpdatedAt: latestRecordTimestamp(attributesPayload?.result, ['state']),
+      printIdUpdatedAt: latestRecordTimestamp(attributesPayload?.result, ['printId']),
       printIdentityUpdatedAt
     }
   };

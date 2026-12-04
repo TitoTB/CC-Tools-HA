@@ -1,3 +1,5 @@
+import { terminalPrintFromTelemetry } from './printLifecycle.js';
+
 function number(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 }
@@ -22,7 +24,14 @@ export function pendingPrintForPrinter(printer, pending, inventory = [], knownPr
 
 export function reconcileConfirmedPrinterState(status, pending, record, { attributes = {}, queriedAt = new Date().toISOString(), queryStatus = 'unavailable' } = {}) {
   if (!pending?.printId) return status;
+  record = terminalPrintFromTelemetry(record, { printId: pending.printId, gcodeId: pending.file?.id,
+    deviceName: status.deviceName, startedAt: pending.startedAt }, {
+    deviceName: status.deviceName, printId: String(attributes.printId || ''), state: number(attributes.state),
+    stateUpdatedAt: status.diagnostics?.stateUpdatedAt,
+    printIdentityUpdatedAt: status.diagnostics?.printIdUpdatedAt || status.diagnostics?.printIdentityUpdatedAt
+  });
   const reasons = [];
+  if (record?.completionEvidence) reasons.push('record-state-stale');
   const telemetryId = String(attributes.printId || '');
   const recordDevice = record?.diagnostics?.deviceName;
   const identityMatches = Boolean(record?.printId === pending.printId
@@ -51,7 +60,8 @@ export function reconcileConfirmedPrinterState(status, pending, record, { attrib
       printId: record.printId, gcodeId: record.gcodeId || '', deviceName: recordDevice || '',
       state: recordState, active: Boolean(record.active), completed: Boolean(record.completed), failed: Boolean(record.failed),
       printStartTime: number(record.printStartTime), printEndTime: number(record.printEndTime),
-      startedAt: timestamp(record.printStartTime), endedAt: timestamp(record.printEndTime)
+      startedAt: timestamp(record.printStartTime), endedAt: timestamp(record.printEndTime),
+      completionEvidence: record.completionEvidence || null
     } : null
   };
   const next = { ...status, controlIdentityConfirmed: false,

@@ -11,6 +11,7 @@ const { rememberApiSession, clearApiSession } = await import('../src/apiSession.
 const { runTaskNow, schedulerState } = await import('../src/scheduler.js');
 const { checkPendingFinishPrint } = await import('../src/finishPrintMonitor.js');
 const { countCreditedFinishPrintRun } = await import('../src/finishPrintSelection.js');
+const { writePrintIntent, readPrintIntent } = await import('../src/apiPrintIntents.js');
 after(async () => { await fs.rm(directory, { recursive: true, force: true }); });
 
 async function setup(t, respond) {
@@ -116,6 +117,48 @@ test('si falla la consulta de puntos, la tarea continúa y conserva el saldo ant
   assert.equal(result.status, 'success');
   assert.equal((await readConfig()).points.total, before.total);
   assert.equal(schedulerState().running, false);
+});
+
+test('el monitor verifica puntos y libera el envío cuando termina la telemetría y el registro sigue activo', async t => {
+  const printId = 'terminal-telemetry-fixture';
+  const deviceName = 'terminal-printer-fixture';
+  const startedAt = '2026-12-04T07:41:12.954Z';
+  await setup(t, endpoint => {
+    const response = wallet(endpoint, 130);
+    if (response) return response;
+    if (endpoint.endsWith('/print/record/detail')) return { code: 0, result: {
+      id: printId, gcodeId: 'terminal-file', deviceName, printState: 1,
+      printStartTime: 1796370073, printEndTime: 0
+    } };
+    if (endpoint.endsWith('getDeviceDetail')) return { code: 0, result: { deviceName, iotAttr: [
+      { key: 'state', value: 2, lastUpdateTs: 1796370942551 },
+      { key: 'printId', value: printId, lastUpdateTs: 1796370076072 }
+    ] } };
+    if (endpoint.endsWith('/task/taskResponse')) return { code: 0, result: { list: [{
+      taskId: 'finish-print', taskName: 'Finish a Print', doneTimes: 1, validTimes: 10
+    }] } };
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const rewardBefore = { found: true, done: 0, valid: 10, completed: false };
+  const file = { id: 'terminal-file', name: 'hook.gcode' };
+  const config = await readConfig();
+  config.tasks.finishPrint.pendingVerification = { printId, deviceName, startedAt, file,
+    timezone: 'Europe/Madrid', source: 'schedule', manualSelection: true, rewardBefore };
+  await writeConfig(config);
+  await writePrintIntent({ payload: { deviceName, gcodeId: file.id, taskName: file.name }, startedAt,
+    accepted: { printId, taskId: 'terminal-task' }, rewardBefore }, undefined, { create: true });
+  await appendRun({ taskId: 'finishPrint', status: 'success', message: 'Impresión iniciada: hook.gcode',
+    finishedAt: startedAt, details: { printId, file, rewardVerification: { status: 'pending' } } });
+  const result = await checkPendingFinishPrint();
+  assert.equal(result.status, 'credited', JSON.stringify(result));
+  assert.equal(result.printRecord.completionEvidence.source, 'device-telemetry');
+  assert.equal(result.printRecord.completionEvidence.reportedRecordState, 1);
+  assert.equal((await readConfig()).tasks.finishPrint.pendingVerification, null);
+  assert.equal(await readPrintIntent(deviceName), null);
+  const runs = await readRuns();
+  const start = runs.find(run => run.details?.printId === printId && !run.details?.printPhase);
+  assert.equal(start.details.rewardVerification.status, 'credited');
+  assert.equal(countCreditedFinishPrintRun(runs[0]), 1);
 });
 
 for (const failed of [false, true]) {

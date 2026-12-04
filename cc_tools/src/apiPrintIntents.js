@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { apiPost } from './apiSession.js';
+import { readPrintLifecycle } from './printLifecycle.js';
 
 const locks = new Set();
 export const apiPrintExecution = { channel: 'api', label: 'API', fallbackUsed: false };
@@ -49,6 +50,36 @@ export async function writePrintIntent(intent, directory = printIntentsDirectory
 
 export async function removePrintIntent(deviceName, directory = printIntentsDirectory()) {
   await fs.rm(filename(deviceName, directory), { force: true });
+}
+
+export async function settleConfirmedPrintIntent(pending, record, { directory = printIntentsDirectory() } = {}) {
+  if (!pending?.deviceName || !pending.printId || record?.printId !== pending.printId || (!record.completed && !record.failed)) return false;
+  return withPrintIntentLock(pending.deviceName, directory, async () => {
+    const intent = await readPrintIntent(pending.deviceName, directory);
+    if (intent?.accepted?.printId !== pending.printId) return false;
+    await removePrintIntent(pending.deviceName, directory);
+    return true;
+  });
+}
+
+export async function releaseConfirmedPrintTracking(pending, { directory = printIntentsDirectory(), post = apiPost, parseRecord } = {}) {
+  if (!pending?.deviceName || !pending.printId) throw printIntentError('printer-identity-required', 'Actualiza Mis impresoras antes de eliminar el seguimiento.');
+  return withPrintIntentLock(pending.deviceName, directory, async () => {
+    const intent = await readPrintIntent(pending.deviceName, directory);
+    if (intent && intent.accepted?.printId !== pending.printId) throw printIntentError('intent-changed', 'El envío ha cambiado. Actualiza Mis impresoras.');
+    const response = await post('/api/cxy/v3/print/record/detail', { id: pending.printId });
+    if (!response.ok) throw printIntentError('record-unavailable', 'No se pudo comprobar la finalización. No se eliminó el seguimiento.');
+    const record = await readPrintLifecycle(parseRecord({ code: 0, result: response.result }), {
+      printId: pending.printId, gcodeId: pending.file?.id, deviceName: pending.deviceName, startedAt: pending.startedAt
+    }, { post });
+    if (record.printId !== pending.printId || (!record.completed && !record.failed)) {
+      throw printIntentError('print-still-active-or-unconfirmed', 'No se ha confirmado que esta impresión haya terminado. No se eliminó el seguimiento ni se enviará otra impresión.', {
+        printId: pending.printId, printState: record.printState, deviceName: pending.deviceName
+      });
+    }
+    if (intent) await removePrintIntent(pending.deviceName, directory);
+    return { printRecord: record, execution: apiPrintExecution, releasedIntent: Boolean(intent) };
+  });
 }
 
 export async function printIntentStatus(deviceName, directory = printIntentsDirectory()) {

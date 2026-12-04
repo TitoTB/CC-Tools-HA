@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.55
+
+- Resuelve impresiones cuyo registro de Creality Cloud permanece en «Imprimiendo» aunque la telemetría confirme su finalización. Solo utiliza un estado terminal del mismo dispositivo y printId, con fecha posterior al inicio y a la identificación del trabajo.
+- Aplica la misma reconciliación al monitor, a «Mis impresoras» y a la recuperación de envíos. Conserva el estado original del registro y la evidencia de telemetría en el diagnóstico, sin inventar una fecha de fin en la respuesta original.
+- La finalización por telemetría no acredita puntos por sí sola: el monitor verifica la recompensa por separado y actualiza el resultado del registro inicial.
+- Al finalizar el seguimiento, libera también el envío guardado de ese printId para que las siguientes impresiones no recuperen indefinidamente el mismo trabajo.
+- «Eliminar proceso» comprueba la finalización antes de liberar el seguimiento y su envío guardado. No elimina trabajos cuya finalización no se haya podido confirmar ni envíos de otra impresión, y no envía órdenes de parada a la impresora.
+- Añade regresiones del caso de telemetría finalizada con registro activo, del monitor con verificación de puntos, del siguiente envío y de la protección de trabajos activos y datos antiguos o ajenos.
+
 ## 1.0.54
 
 - «Mis impresoras» consulta por API el registro exacto de una impresión confirmada aunque los datos generales del dispositivo todavía indiquen que está inactivo. Muestra impresión o pausa según ese registro y mantiene «Desconectada» cuando el dispositivo está desconectado.
