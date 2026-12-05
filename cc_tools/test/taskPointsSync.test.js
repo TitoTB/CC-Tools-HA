@@ -75,6 +75,32 @@ test('una tarea fallida también actualiza puntos al terminar sin cambiar su res
   assert.equal(schedulerState().running, false);
 });
 
+test('el envío manual informa aceptación y espera sin afirmar un arranque físico no verificado', async t => {
+  await setup(t, endpoint => {
+    const response = wallet(endpoint, 105);
+    if (response) return response;
+    if (endpoint.endsWith('/task/taskResponse')) return { code: 0, result: { list: [{
+      taskId: 'finish-print', taskName: 'Finish a Print', doneTimes: 0, validTimes: 10
+    }] } };
+    if (endpoint.endsWith('checkGcodePrintDevice')) return { code: 0, result: { printable: 1 } };
+    if (endpoint.endsWith('addSingleTask')) return { code: 0, result: {
+      errCode: 0, printInfo: { id: 'accepted-message-print' }, taskInfo: { taskId: 'accepted-message-task' }
+    } };
+    assert.fail(`Petición inesperada: ${endpoint}`);
+  });
+  const result = await runTaskNow('finishPrint', 'manual', { finishPrintSelection: {
+    printer: { name: 'Ender 3', deviceName: 'accepted-message-printer' },
+    file: { id: 'accepted-message-gcode', name: 'accepted.gcode' }
+  } });
+  assert.equal(result.status, 'success');
+  assert.match(result.message, /Envío de impresión aceptado: accepted.gcode/);
+  assert.match(result.message, /Esperando confirmación de la impresora/);
+  assert.doesNotMatch(result.message, /Impresión iniciada/);
+  const run = (await readRuns()).find(item => item.details?.printId === 'accepted-message-print');
+  assert.equal(run.message, result.message);
+  assert.equal(run.details.rewardVerification.status, 'pending');
+});
+
 test('una excepción de tarea conserva el error original y ejecuta la sincronización final', async t => {
   let reads = 0;
   await setup(t, endpoint => {

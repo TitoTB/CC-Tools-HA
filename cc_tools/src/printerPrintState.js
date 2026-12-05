@@ -1,5 +1,7 @@
 import { terminalPrintFromTelemetry } from './printLifecycle.js';
 
+export const PRINT_START_CONFIRMATION_GRACE_MS = 2 * 60 * 1000;
+
 function number(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 }
@@ -76,8 +78,25 @@ export function reconcileConfirmedPrinterState(status, pending, record, { attrib
   }
   if ([1, 5].includes(recordState)) {
     const sameTelemetry = telemetryId === pending.printId && status.active;
-    return { ...next, state: recordState, stateLabel: recordState === 5 ? 'Pausada' : 'Imprimiendo',
-      stateUncertain: false, active: true, paused: recordState === 5,
+    if (!sameTelemetry) {
+      const submittedAt = Date.parse(pending.startedAt || '');
+      const observedAt = Date.parse(queriedAt);
+      const elapsed = observedAt - submittedAt;
+      const expectedDelay = Number.isFinite(elapsed) && elapsed >= 0 && elapsed < PRINT_START_CONFIRMATION_GRACE_MS;
+      comparison.phase = 'awaiting-device-confirmation';
+      comparison.confirmationGraceMs = PRINT_START_CONFIRMATION_GRACE_MS;
+      comparison.reportDiscrepancy = !expectedDelay;
+      if (!expectedDelay) comparison.code = 'PRINTER_START_CONFIRMATION_PENDING';
+      return { ...next, state: null, stateLabel: 'Envío aceptado', active: false, paused: false,
+        awaitingDeviceConfirmation: true, stateUncertain: false,
+        statusMessage: 'Esperando confirmación de la impresora',
+        canPause: false, canStop: false, printId: pending.printId, printRecord: record,
+        gcodeName: record.name || pending.file?.name || '', printError: 0, printErrorDetail: '',
+        progress: null, remainingSeconds: null, elapsedSeconds: null };
+    }
+    const confirmedState = status.state;
+    return { ...next, state: confirmedState, stateLabel: confirmedState === 5 ? 'Pausada' : 'Imprimiendo',
+      stateUncertain: false, active: true, paused: confirmedState === 5,
       controlIdentityConfirmed: sameTelemetry, canPause: sameTelemetry && status.canPause, canStop: sameTelemetry && status.canStop,
       printId: record.printId, printRecord: record, gcodeName: record.name || pending.file?.name || '',
       printError: record.printError || 0, printErrorDetail: record.printErrorDetail || '',
