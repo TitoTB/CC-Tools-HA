@@ -1,24 +1,47 @@
 import { apiPost } from './apiSession.js';
 import { modelSlugFromUrl } from './modelIdentity.js';
 import { assertCommentValidation } from './apiCommentImage.js';
+import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
 
-export async function tryApiBoost(candidates, ownUserId, { markBoosted, raffle, verify, post = apiPost }) {
-  if (!ownUserId || !candidates.length) return null;
+export async function tryApiBoost(candidates, ownUserId, { markBoosted, raffle, verify, post = apiPost, trace = {} }) {
+  trace.checks = [];
+  const recordFallback = (reason, stage, response, endpoint, design = null, extra = {}) => {
+    trace.fallbackReason = reason;
+    if (trace.checks.length < 15) trace.checks.push({ stage, ...(design ? { design: diagnosticDesign(design) } : {}),
+      ...(response ? { api: summarizeApiResponse(response, endpoint) } : {}), ...extra });
+  };
+  if (!ownUserId || !candidates.length) {
+    recordFallback(!ownUserId ? 'API_BOOST_USER_UNAVAILABLE' : 'API_BOOST_CANDIDATES_UNAVAILABLE', 'preparation');
+    return null;
+  }
   const stock = await post('/api/cxy/v2/boost/list', { page: 1, pageSize: 1, state: 1 });
   const ticketsAvailable = Number(stock.result?.count);
-  if (!stock.ok || !Number.isInteger(ticketsAvailable) || ticketsAvailable < 0) return null;
+  if (!stock.ok || !Number.isInteger(ticketsAvailable) || ticketsAvailable < 0) {
+    recordFallback('API_BOOST_STOCK_UNAVAILABLE', 'stock', stock, '/api/cxy/v2/boost/list');
+    return null;
+  }
   const execution = { channel: 'api', label: 'API', fallbackUsed: false };
   if (!ticketsAvailable) return { success: true, skipped: true, message: 'No hay boosts disponibles.', screenshots: [], details: { execution, ticketsAvailable: 0, availabilityCheckedAt: new Date().toISOString() } };
   for (const design of candidates) {
     const target = await post('/api/cxy/v3/model/modelGroupDetail', { id: design.modelGroupId || modelSlugFromUrl(design.url) });
     const model = target.result?.groupItem;
     const owner = String(model?.userInfo?.userId || model?.userId || '');
-    if (!target.ok || !/^[a-f0-9]{24}$/i.test(String(model?.id || '')) || !owner || owner === String(ownUserId)) continue;
+    if (!target.ok || !/^[a-f0-9]{24}$/i.test(String(model?.id || '')) || !owner || owner === String(ownUserId)) {
+      recordFallback('API_BOOST_MODEL_UNAVAILABLE', 'model-detail', target, '/api/cxy/v3/model/modelGroupDetail', design);
+      continue;
+    }
     const permission = await post('/api/cxy/v2/boost/checkPermission', { modelGroupId: model.id });
-    if (!permission.ok || Number(permission.result?.failType) !== 0) continue;
+    if (!permission.ok || Number(permission.result?.failType) !== 0) {
+      recordFallback(permission.ok ? 'API_BOOST_PERMISSION_DENIED' : 'API_BOOST_PERMISSION_UNAVAILABLE', 'permission', permission,
+        '/api/cxy/v2/boost/checkPermission', design, { failType: Number.isFinite(Number(permission.result?.failType)) ? Number(permission.result.failType) : null });
+      continue;
+    }
     const text = '¡Gran diseño!';
     const safety = await post('/api/cxy/v2/green/content', { sourceType: 'comment', contents: [{ dataId: 'modelCommentDesc', content: text }] });
-    try { assertCommentValidation(safety, 'texto'); } catch { continue; }
+    try { assertCommentValidation(safety, 'texto'); } catch (error) {
+      recordFallback('API_BOOST_VALIDATION_FAILED', 'text-validation', safety, '/api/cxy/v2/green/content', design, { validationCode: error.code });
+      continue;
+    }
     const details = { execution, ticketsAvailable, availabilityCheckedAt: new Date().toISOString(), acted: [], failures: [] };
     const boost = await post('/api/cxy/v2/boost/boost', { modelId: model.id });
     if (!boost.ok) {
@@ -28,7 +51,9 @@ export async function tryApiBoost(candidates, ownUserId, { markBoosted, raffle, 
         details.boostConsumed = true;
         details.boostOutcome = 'ambiguous';
       }
-      return { success: false, message: 'No se pudo confirmar el boost por API. No se repetirá mediante el navegador.', screenshots: [], details: { ...details, failures: [{ title: design.title, url: design.url, error: boost.reason }] } };
+      return { success: false, message: 'No se pudo confirmar el boost por API. No se repetirá mediante el navegador.', screenshots: [], details: { ...details, failures: [{ title: design.title, url: design.url, error: boost.reason,
+        diagnostic: { code: 'BOOST_API_RESULT_UNCONFIRMED', category: 'action', systemic: false, message: 'No se confirmó el boost. No se repetirá mediante el navegador.',
+          technical: { stage: 'boost-submit', api: summarizeApiResponse(boost, '/api/cxy/v2/boost/boost'), design: diagnosticDesign(design) } } }] } };
     }
     details.boostConsumed = true;
     const updated = await markBoosted(design.id);

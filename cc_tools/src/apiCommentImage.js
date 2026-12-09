@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { apiPost } from './apiSession.js';
+import { summarizeApiResponse } from './apiDiagnostics.js';
 
 export function signImageUpload(bytes, mime, key, credentials, now = new Date()) {
   const date = now.toUTCString();
@@ -51,6 +52,7 @@ function validationError(code, message, response, kind) {
     riskLevel: String(item.riskLevel || '').slice(0, 80), isPorn: item.isPorn === true,
     error: typeof item.error === 'number' || typeof item.error === 'boolean' ? item.error : Boolean(item.error)
   })) : [];
-  const technical = JSON.stringify({ kind, responseCode: response.code ?? null, reason: response.reason || '', httpStatus: response.httpStatus ?? null, checks });
+  const api = summarizeApiResponse(response, kind === 'texto' ? '/api/cxy/v2/green/content' : '/api/cxy/v2/green/image');
+  const technical = JSON.stringify({ kind, responseCode: api.responseCode, reason: api.reason, httpStatus: api.httpStatus, checks, api });
   return Object.assign(new Error(message), { code, category: 'validation', technical });
 }
