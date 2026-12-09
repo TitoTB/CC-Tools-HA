@@ -45,7 +45,9 @@ export async function runModelBoost(taskConfig = {}) {
   }
   const candidates = boostCandidatesForRun(designs, runs, taskConfig.timezone);
 
+  const apiTrace = {};
   const apiBoost = await tryApiBoost(candidates, taskConfig.ownUserId, {
+    trace: apiTrace,
     markBoosted: markDesignBoosted,
     verify: verifyBoostLottery,
     raffle: async () => {
@@ -68,6 +70,8 @@ export async function runModelBoost(taskConfig = {}) {
   });
   if (apiBoost) return apiBoost;
 
+  const execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true,
+    fallbackReason: apiTrace.fallbackReason || 'API_BOOST_UNAVAILABLE', fallbackContext: apiTrace };
   return withAutomationBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     const observer = observeCrealityPage(page, 'modelBoosts');
@@ -241,6 +245,7 @@ export async function runModelBoost(taskConfig = {}) {
         message: error.userMessage || error.message,
         url: design?.url || BOOST_PAGE_URL
       });
+      diagnostic.technical = { browser: diagnostic.technical || null, apiFallback: apiTrace };
       const screenshot = await captureDiagnosticScreenshot(page, 'model-boosts', diagnostic.code);
       if (screenshot) screenshots.push(screenshot);
       return {
@@ -266,6 +271,10 @@ export async function runModelBoost(taskConfig = {}) {
     } finally {
       observer.stop();
     }
+  }).then(result => ({ ...result, details: { ...result.details, execution } })).catch(error => {
+    error.execution = execution;
+    error.technical = { browser: error.technical || null, apiFallback: apiTrace };
+    throw error;
   });
 }
 

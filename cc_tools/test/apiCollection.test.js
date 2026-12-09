@@ -132,3 +132,24 @@ test('la recuperación de sesión no repite un guardado incierto ni declara cerr
   }), { code: 'SESSION_CHECK_UNAVAILABLE', systemic: false });
   assert.equal(bootstraps, 1);
 });
+
+test('un fallo de consulta identifica diseño y endpoint antes de cualquier guardado', async () => {
+  const state = mock();
+  const originalPost = state.post;
+  state.post = async (endpoint, body) => endpoint.endsWith('modelGroupDetail')
+    ? { ok: false, code: 1, reason: 'API_ERROR', httpStatus: 200, message: 'Model detail unavailable' }
+    : originalPost(endpoint, body);
+  await assert.rejects(runApiCollection(state.designs, '123', state), error => {
+    assert.equal(error.code, 'COLLECTION_READ_UNAVAILABLE');
+    assert.equal(error.design.title, state.designs[0].title);
+    const technical = JSON.parse(error.technical);
+    assert.equal(technical.stage, 'model-detail');
+    assert.equal(technical.requestedModelId, idA);
+    assert.equal(technical.api.endpoint, '/api/cxy/v3/model/modelGroupDetail');
+    assert.equal(technical.api.serverMessage, 'Model detail unavailable');
+    assert.equal(technical.api.responseCode, 1);
+    return true;
+  });
+  assert.equal(state.marks.length, 0);
+  assert.ok(!state.calls.some(call => call.endpoint.endsWith('modelGroupCollection')));
+});

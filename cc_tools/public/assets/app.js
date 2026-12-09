@@ -1550,11 +1550,14 @@ function renderFinishPrinterStatuses() {
     const showProgress = printer.active || successfullyFinished;
     const progressKnown = printer.progress !== null && printer.progress !== undefined && Number.isFinite(Number(printer.progress));
     const remainingKnown = printer.remainingSeconds !== null && printer.remainingSeconds !== undefined;
-    const warning = printer.diagnostics?.printStatus?.code
-      ? '<span class="finish-printer-warning-badge" title="El registro de impresión y los datos del dispositivo requieren contraste. Consulta Estado de impresoras en los logs.">Datos discrepantes</span>' : '';
+    const reportDiscrepancy = printer.diagnostics?.printStatus?.code && printer.diagnostics.printStatus.reportDiscrepancy !== false;
+    const warning = reportDiscrepancy
+      ? printer.awaitingDeviceConfirmation
+        ? '<span class="finish-printer-warning-badge" title="El envío está aceptado, pero la telemetría aún no confirma el inicio. Consulta Estado de impresoras en los logs.">Confirmación pendiente</span>'
+        : '<span class="finish-printer-warning-badge" title="El registro de impresión y los datos del dispositivo requieren contraste. Consulta Estado de impresoras en los logs.">Datos discrepantes</span>' : '';
     const progressMarkup = showProgress
       ? `<span style="width:${progressKnown ? progress : 0}%"></span><strong><small>${printer.active ? remainingKnown ? `Restante: ${escapeHtml(formatDuration(printer.remainingSeconds))}` : 'Tiempo por confirmar' : 'Finalizada'}</small><b>${progressKnown ? `${Math.round(progress)}%` : '—'}</b></strong>`
-      : `<em>${printer.stateUncertain ? 'Estado sin confirmar' : 'Sin impresión en curso'}</em>`;
+      : `<em>${escapeHtml(printer.statusMessage || (printer.stateUncertain ? 'Estado sin confirmar' : 'Sin impresión en curso'))}</em>`;
     const pauseLabel = printer.paused ? 'Reanudar impresión' : 'Pausar impresión';
     const pauseIcon = printer.paused
       ? '<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M424.4 214.7 72.4 6.6C43.8-10.3 0 6.1 0 47.9V464c0 37.5 40.7 60.6 72.4 41.3l352-208c31.4-18.5 31.5-64.1 0-82.6z"/></svg>'
@@ -1589,7 +1592,7 @@ function renderFinishPrinterStatuses() {
       <div class="finish-printer-image">${image}</div>
       <div class="finish-printer-status-content">
         <div class="finish-printer-status-heading">
-          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}${warning}</div>
+          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active && !printer.awaitingDeviceConfirmation ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}${warning}</div>
           <div class="finish-printer-progress ${showProgress ? '' : 'is-empty'}" ${showProgress ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" ${progressKnown ? `aria-valuenow="${progress}"` : 'aria-valuetext="Progreso sin confirmar"'}` : 'role="status"'}>${progressMarkup}</div>
         </div>
         <div class="finish-printer-operation-row">
@@ -1739,7 +1742,7 @@ async function sendSelectedFinishPrint(printer, file, button, { refreshStatus = 
       body: { printer, file }
     });
     toast(result.ok
-      ? result.message || 'Trabajo de impresión iniciado.'
+      ? result.message || 'Envío aceptado. Esperando confirmación de la impresora.'
       : result.message || errorMessage(result.error, result));
     if (result.ok) {
       await refresh();

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.56
+
+- Conserva en los diagnósticos API el endpoint, método, código HTTP, código interno, mensaje depurado del servidor e identificador de respuesta. Distingue timeouts y respuestas no JSON sin volcar cuerpos completos, cabeceras, credenciales ni contenido privado de los comentarios.
+- Los fallos de colección identifican el diseño y si falló la consulta de cuenta, del modelo, de recompensa o el envío del guardado. Un fallo al consultar el modelo ya no se presenta como un guardado fallido sin diseño conocido.
+- El boost conserva el paso API que motivó el respaldo Playwright: disponibilidad, consulta del modelo, permiso o validación. Si después falla el navegador, el log incluye ambas causas y el canal de respaldo.
+- El check-in registra las respuestas anterior, de envío y posterior, con su estado confirmado. Un resultado incierto incorpora estos detalles sin repetir el check-in por el navegador; si ya estaba hecho, registra que no se intentó otra acción.
+- Los envíos de impresión aceptados se presentan como «Envío aceptado» y «Esperando confirmación de la impresora» hasta que la telemetría confirme el trabajo actual. No genera un diagnóstico de discrepancia por el desfase normal durante los primeros dos minutos.
+- Si la confirmación tarda más, el aviso indica «Confirmación pendiente» sin afirmar que la impresora ha arrancado ni reenviar la impresión. Mantiene la protección frente a datos contradictorios y trabajos desconectados.
+
 ## 1.0.55
 
 - Resuelve impresiones cuyo registro de Creality Cloud permanece en «Imprimiendo» aunque la telemetría confirme su finalización. Solo utiliza un estado terminal del mismo dispositivo y printId, con fecha posterior al inicio y a la identificación del trabajo.

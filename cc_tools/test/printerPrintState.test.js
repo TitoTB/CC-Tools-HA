@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readPrinterStatuses } from '../src/finishPrintStatus.js';
-import { pendingPrintForPrinter } from '../src/printerPrintState.js';
+import { readPrinterStatuses, parsePrinterTelemetry } from '../src/finishPrintStatus.js';
+import { parsePrintRecord } from '../src/finishPrintExecution.js';
+import { pendingPrintForPrinter, reconcileConfirmedPrinterState, PRINT_START_CONFIRMATION_GRACE_MS } from '../src/printerPrintState.js';
 import { createPrinterStatusLogger } from '../src/printerStatusDiagnostics.js';
 import { applyStartedVirtualPrint } from '../src/finishPrintTask.js';
 import { countCreditedFinishPrintRun, isFinishPrintStartRun } from '../src/finishPrintSelection.js';
@@ -33,8 +34,9 @@ async function statuses({ devices = [device], recordResult = { ok: true, result:
 test('consulta el printId confirmado aunque la impresora figure inactiva y conserve otro registro', async () => {
   const { result: [status], calls } = await statuses();
   assert.equal(calls.filter((call) => call.endpoint.endsWith('/record/detail')).length, 1);
-  assert.equal(status.stateLabel, 'Imprimiendo');
-  assert.equal(status.active, true);
+  assert.equal(status.stateLabel, 'Envío aceptado');
+  assert.equal(status.active, false);
+  assert.equal(status.awaitingDeviceConfirmation, true);
   assert.equal(status.printId, pending.printId);
   assert.equal(status.gcodeName, pending.file.name);
   assert.equal(status.progress, null);
@@ -111,7 +113,7 @@ test('el diagnóstico de discrepancia no copia un error de otra impresión', asy
 test('dos impresoras no comparten la impresión pendiente', async () => {
   const other = { ...device, deviceId: 'device-b', deviceName: 'unique-dn-b', aliasName: 'Ender 3-2' };
   const { result, calls } = await statuses({ devices: [device, other] });
-  assert.equal(result[0].stateLabel, 'Imprimiendo');
+  assert.equal(result[0].stateLabel, 'Envío aceptado');
   assert.equal(result[1].stateLabel, 'Inactiva');
   assert.equal(result[1].diagnostics.printStatus, undefined);
   assert.equal(calls.filter((call) => call.endpoint.endsWith('/record/detail')).length, 1);
@@ -147,4 +149,70 @@ test('registra las discrepancias sin repetirlas en cada refresco ni contabilizar
   changed.diagnostics.printStatus.record.state = 5;
   await log([changed]);
   assert.equal(runs.length, 2);
+});
+
+function submissionStatus(elapsedMs, { matchingTelemetry = false } = {}) {
+  const attributes = matchingTelemetry
+    ? [{ key: 'state', value: 1 }, { key: 'printId', value: pending.printId }]
+    : device.iotAttr;
+  const base = parsePrinterTelemetry({ name: pending.printerName, deviceName: pending.deviceName,
+    connectionState: 1, idleState: matchingTelemetry ? 1 : 0, telemetryId: 'tb-a' }, { result: attributes }, { result: {} });
+  return reconcileConfirmedPrinterState(base, pending, parsePrintRecord({ code: 0, result: record }), {
+    attributes: Object.fromEntries(attributes.map(item => [item.key, item.value])),
+    queriedAt: new Date(Date.parse(pending.startedAt) + elapsedMs).toISOString(), queryStatus: 'verified'
+  });
+}
+
+test('el refresco 860 ms después del envío muestra espera normal y no registra una discrepancia', async () => {
+  const status = submissionStatus(860);
+  assert.equal(status.stateLabel, 'Envío aceptado');
+  assert.equal(status.statusMessage, 'Esperando confirmación de la impresora');
+  assert.equal(status.active, false);
+  assert.equal(status.state, null);
+  assert.equal(status.diagnostics.printStatus.reportDiscrepancy, false);
+  assert.equal(status.canPause, false);
+  assert.equal(status.canStop, false);
+  assert.equal(status.printError, 0);
+  const runs = [];
+  const log = createPrinterStatusLogger(async run => { runs.push(run); });
+  await log([status]);
+  await log([submissionStatus(30000)]);
+  assert.equal(runs.length, 0);
+});
+
+test('si la espera persiste dos minutos, registra confirmación pendiente sin afirmar que imprime ni reenviar', async () => {
+  const runs = [];
+  const log = createPrinterStatusLogger(async run => { runs.push(run); });
+  await log([submissionStatus(1000)]);
+  const delayed = submissionStatus(PRINT_START_CONFIRMATION_GRACE_MS);
+  assert.equal(delayed.stateLabel, 'Envío aceptado');
+  assert.equal(delayed.active, false);
+  assert.equal(delayed.diagnostics.printStatus.code, 'PRINTER_START_CONFIRMATION_PENDING');
+  await log([delayed]);
+  await log([submissionStatus(PRINT_START_CONFIRMATION_GRACE_MS + 60000)]);
+  assert.equal(runs.length, 1);
+  assert.match(runs[0].message, /Aún no se ha recibido confirmación/);
+  assert.doesNotMatch(runs[0].message, /Imprimiendo|requieren contraste/);
+  assert.match(runs[0].details.diagnostics[0].message, /No se ha reenviado/);
+});
+
+test('al llegar la telemetría del trabajo actual pasa a Imprimiendo y termina la espera', async () => {
+  const status = submissionStatus(30000, { matchingTelemetry: true });
+  assert.equal(status.stateLabel, 'Imprimiendo');
+  assert.equal(status.active, true);
+  assert.equal(status.awaitingDeviceConfirmation, undefined);
+  assert.equal(status.diagnostics.printStatus.code, '');
+  const runs = [];
+  await createPrinterStatusLogger(async run => { runs.push(run); })([status]);
+  assert.equal(runs.length, 0);
+});
+
+test('el margen inicial no oculta un registro con identidad contradictoria', () => {
+  const base = { deviceName: pending.deviceName, connected: true, active: false, state: 0 };
+  const status = reconcileConfirmedPrinterState(base, pending, parsePrintRecord({ code: 0, result: { ...record, id: 'wrong-print' } }), {
+    queriedAt: new Date(Date.parse(pending.startedAt) + 860).toISOString(), queryStatus: 'verified'
+  });
+  assert.equal(status.stateLabel, 'Estado sin confirmar');
+  assert.notEqual(status.diagnostics.printStatus.reportDiscrepancy, false);
+  assert.ok(status.diagnostics.printStatus.reasons.includes('record-identity-mismatch'));
 });

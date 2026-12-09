@@ -55,7 +55,7 @@ export async function startVirtualPrint(taskConfig = {}) {
       success: true,
       message: execution.recoveredSubmission
         ? `Seguimiento de impresión recuperado por API: ${execution.file?.name || file.name}. No se envió otra impresión.`
-        : `Impresión iniciada: ${file.name}`,
+        : `Envío de impresión aceptado: ${file.name}. Esperando confirmación de la impresora.`,
       details: {
         ...execution,
         printerProfileId: taskConfig.activePrinterProfileId || '',

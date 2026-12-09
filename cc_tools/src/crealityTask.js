@@ -14,6 +14,7 @@ import {
 import { readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
 import { apiPost } from './apiSession.js';
 import { runApiLottery } from './apiLottery.js';
+import { summarizeApiResponse } from './apiDiagnostics.js';
 
 const CHECKIN_URL = 'https://www.crealitycloud.com/check-in';
 const CHECKIN_BUTTON_SELECTOR = '.sign-in-action .sign-in-btn';
@@ -35,12 +36,16 @@ export async function closeLoginBrowser() {
 }
 
 export async function runCrealityCheckin(options = {}) {
+  const apiTrace = {};
   {
     const before = await apiPost('/api/cxy/v2/task/getLastCheckin');
+    apiTrace.before = { api: summarizeApiResponse(before, '/api/cxy/v2/task/getLastCheckin'), hasDid: typeof before.result?.hasDid === 'boolean' ? before.result.hasDid : null };
     if (before.ok && typeof before.result?.hasDid === 'boolean') {
       const execution = { channel: 'api', label: 'API', fallbackUsed: false };
       const attempt = before.result.hasDid ? { ok: true } : await apiPost('/api/cxy/v2/task/checkinV2');
       const after = before.result.hasDid ? before : await apiPost('/api/cxy/v2/task/getLastCheckin');
+      apiTrace.submission = { attempted: !before.result.hasDid, api: before.result.hasDid ? null : summarizeApiResponse(attempt, '/api/cxy/v2/task/checkinV2') };
+      apiTrace.after = { api: summarizeApiResponse(after, '/api/cxy/v2/task/getLastCheckin'), hasDid: typeof after.result?.hasDid === 'boolean' ? after.result.hasDid : null };
       if (after.ok && after.result?.hasDid === true) {
         const checkin = { success: true, status: before.result.hasDid ? 'already_done' : 'completed_now' };
         let raffle = null;
@@ -61,14 +66,18 @@ export async function runCrealityCheckin(options = {}) {
           raffle = reconcileRafflePoints(raffle, pointsBefore, pointsAfter);
         }
         const pointsSummary = await readApiPointsSummary({ timezone: options.timezone });
-        return { success: true, message: options.skipRaffle ? manualCheckinMessage(checkin) : buildCheckinRunMessage(checkin, raffle), screenshots, details: { ...checkinDetails(checkin, raffle, pointsSummary), execution } };
+        return { success: true, message: options.skipRaffle ? manualCheckinMessage(checkin) : buildCheckinRunMessage(checkin, raffle), screenshots, details: { ...checkinDetails(checkin, raffle, pointsSummary), execution, checkinApiTrace: apiTrace } };
       }
       return {
         success: false, message: 'No se pudo confirmar el resultado del check-in por API. Comprueba su estado antes de reintentarlo.', screenshots: [],
-        details: { execution, checkin: { success: false, status: 'unverified', reason: attempt.reason || after.reason || 'Resultado no confirmado' } }
+        details: { execution, checkin: { success: false, status: 'unverified', reason: attempt.reason || after.reason || 'Resultado no confirmado' },
+          checkinApiTrace: apiTrace, diagnostics: [{ code: 'CHECKIN_API_RESULT_UNCONFIRMED', category: 'action', systemic: false,
+            message: 'No se confirmó el check-in. Se conservan las respuestas anterior, de envío y posterior; no se repetirá automáticamente mediante el navegador.', technical: apiTrace }] }
       };
     }
   }
+  const fallbackExecution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true,
+    fallbackReason: `API_CHECKIN_${apiTrace.before.api.reason || 'STATE_UNRECOGNIZED'}`, fallbackContext: apiTrace };
   return withAutomationBrowser({}, async (context) => {
     const screenshots = [];
     const page = context.pages()[0] || await context.newPage();
@@ -128,6 +137,7 @@ export async function runCrealityCheckin(options = {}) {
       };
     } catch (error) {
       const diagnostic = await diagnoseTaskError(error, page, observer);
+      diagnostic.technical = { browser: diagnostic.technical || null, apiPreparation: apiTrace };
       const screenshot = await captureDiagnosticScreenshot(page, 'checkin', diagnostic.code);
       if (screenshot) screenshots.push(screenshot);
       const checkin = {
@@ -146,6 +156,10 @@ export async function runCrealityCheckin(options = {}) {
     } finally {
       observer.stop();
     }
+  }).then(result => ({ ...result, details: { ...result.details, execution: result.details?.execution || fallbackExecution, checkinApiTrace: apiTrace } })).catch(error => {
+    error.execution = error.execution || fallbackExecution;
+    error.technical = { browser: error.technical || null, apiPreparation: apiTrace };
+    throw error;
   });
 }
 

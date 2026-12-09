@@ -889,12 +889,14 @@ async function appendExecutionError(taskId, source, startedAt, error, options = 
     code: error.code || 'TASK_EXECUTION_ERROR',
     category: 'technical',
     systemic: Boolean(error.systemic),
-    message
+    message,
+    url: error.design?.url || ''
   });
   const details = {
     file: error.finishPrintFile || null,
     execution: error.execution || { channel: 'unknown', label: 'No determinado', fallbackUsed: false },
     failures: [{
+      ...(error.design ? { title: error.design.title, url: error.design.url } : {}),
       code: diagnostic.code,
       category: diagnostic.category,
       systemic: diagnostic.systemic,

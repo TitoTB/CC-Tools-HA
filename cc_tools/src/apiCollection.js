@@ -1,4 +1,5 @@
 import { apiPost } from './apiSession.js';
+import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
 import { modelSlugFromUrl } from './modelIdentity.js';
 import { findIncentiveTaskRecord, progressFromIncentiveTaskRecord, compareIncentiveProgress } from './incentiveTasks.js';
 
@@ -28,26 +29,36 @@ export async function runApiCollection(candidates, ownUserId, { markAction, post
   const details = { execution, acted: [], alreadyApplied: [], failures: [] };
   const result = (success, message, extra = {}) => ({ success, message, screenshots: [], details, ...extra });
   if (!candidates.length) return result(true, 'No hay diseños descargados pendientes de añadir a la colección.', { skipped: true });
-  const read = async (endpoint, body = {}) => {
+  const read = async (endpoint, body = {}, design = null) => {
     const response = await post(endpoint, body);
     if (!response.ok) {
-      if (response.reason === 'NO_SESSION') throw failure('API_SESSION_NOT_CAPTURED', 'La sesión API todavía no se ha capturado.');
-      if (response.reason === 'LOGIN_REQUIRED') throw failure('LOGIN_REQUIRED', 'La sesión de Creality Cloud no está disponible para añadir a la colección.', true);
-      throw failure('COLLECTION_READ_UNAVAILABLE', `No se pudo comprobar la colección por API (${response.code ?? response.reason}).`);
+      const error = response.reason === 'NO_SESSION' ? failure('API_SESSION_NOT_CAPTURED', 'La sesión API todavía no se ha capturado.')
+        : response.reason === 'LOGIN_REQUIRED' ? failure('LOGIN_REQUIRED', 'La sesión de Creality Cloud no está disponible para añadir a la colección.', true)
+          : failure('COLLECTION_READ_UNAVAILABLE', design
+            ? `No se pudo consultar el diseño para añadirlo a la colección (${response.code ?? response.reason}).`
+            : `No se pudo comprobar la cuenta para añadir a la colección (${response.code ?? response.reason}).`);
+      error.design = diagnosticDesign(design);
+      error.technical = JSON.stringify({ stage: design ? 'model-detail' : 'account-check', api: summarizeApiResponse(response, endpoint),
+        ...(design ? { design: error.design, requestedModelId: String(body.id || '').slice(0, 160) } : {}) });
+      throw error;
     }
     return response.result;
   };
   const profile = await read('/api/cxy/v3/user/getInfo');
   const userId = String(profile?.profileUserInfo?.base?.userId || '');
   if (!userId || (ownUserId && userId !== String(ownUserId))) throw failure('LOGIN_REQUIRED', 'No se pudo confirmar la cuenta configurada en CC Tools.', true);
+  let progressDiagnostic;
   const readProgress = async (afterAction = false) => {
     const response = await post('/api/cxy/v2/task/taskResponse', { page: 1, pageSize: 100, rewardType: 1 });
+    progressDiagnostic = summarizeApiResponse(response, '/api/cxy/v2/task/taskResponse');
     if (!afterAction && ['NO_SESSION', 'LOGIN_REQUIRED'].includes(response.reason)) throw failure('LOGIN_REQUIRED', 'La sesión ha caducado al comprobar la recompensa de colección.', true);
     const match = response.ok ? findIncentiveTaskRecord(response.result, TITLE) : null;
     return progressFromIncentiveTaskRecord(match?.record, TITLE);
   };
   const before = await readProgress();
-  if (!before) throw failure('COLLECTION_REWARD_UNAVAILABLE', 'No se pudo comprobar la recompensa Collection Models. No se ha guardado ningún diseño.');
+  if (!before) throw Object.assign(failure('COLLECTION_REWARD_UNAVAILABLE', 'No se pudo comprobar la recompensa Collection Models. No se ha guardado ningún diseño.'), {
+    technical: JSON.stringify({ stage: 'reward-check', api: progressDiagnostic })
+  });
   if (before.completed) {
     details.rewardVerification = { status: 'already_completed', before, after: before };
     return result(true, 'La recompensa diaria de colección ya estaba completada.', { skipped: true });
@@ -55,7 +66,7 @@ export async function runApiCollection(candidates, ownUserId, { markAction, post
   for (const design of candidates) {
     const id = String(design.modelGroupId || modelSlugFromUrl(design.url));
     if (!id) continue;
-    const target = await read('/api/cxy/v3/model/modelGroupDetail', { id });
+    const target = await read('/api/cxy/v3/model/modelGroupDetail', { id }, design);
     const model = target?.groupItem;
     const modelId = String(model?.id || '');
     const owner = String(model?.userInfo?.userId || model?.userId || '');
@@ -78,7 +89,8 @@ export async function runApiCollection(candidates, ownUserId, { markAction, post
       if (rejected) await markAction(design.id, actionKey, 'pending', { status: 'unverified', before });
       if (sent.reason === 'LOGIN_REQUIRED') throw failure('LOGIN_REQUIRED', 'Creality Cloud rechazó el guardado porque la sesión ha caducado.', true);
       const message = rejected ? `Creality Cloud rechazó el guardado (código ${sent.code}).` : 'No se pudo confirmar el guardado. Este diseño no se volverá a enviar automáticamente.';
-      const diagnostic = { code: rejected ? 'COLLECTION_REJECTED' : 'COLLECTION_OUTCOME_UNKNOWN', category: 'action', systemic: false, message };
+      const diagnostic = { code: rejected ? 'COLLECTION_REJECTED' : 'COLLECTION_OUTCOME_UNKNOWN', category: 'action', systemic: false, message,
+        technical: { stage: 'collection-submit', modelGroupId: modelId, api: summarizeApiResponse(sent, '/api/cxy/v3/model/modelGroupCollection') } };
       details.failures.push({ title: design.title, url: design.url, error: message, diagnostic });
       details.diagnostics = [diagnostic];
       details.rewardVerification = { status: 'unverified', before };
