@@ -1,9 +1,9 @@
 import { apiPost } from './apiSession.js';
-import { modelSlugFromUrl } from './modelIdentity.js';
+import { createApiModelIdentityResolver } from './apiModelIdentity.js';
 import { assertCommentValidation } from './apiCommentImage.js';
 import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
 
-export async function tryApiBoost(candidates, ownUserId, { markBoosted, raffle, verify, post = apiPost, trace = {} }) {
+export async function tryApiBoost(candidates, ownUserId, { markBoosted, persistIdentity, raffle, verify, post = apiPost, trace = {} }) {
   trace.checks = [];
   const recordFallback = (reason, stage, response, endpoint, design = null, extra = {}) => {
     trace.fallbackReason = reason;
@@ -22,11 +22,18 @@ export async function tryApiBoost(candidates, ownUserId, { markBoosted, raffle, 
   }
   const execution = { channel: 'api', label: 'API', fallbackUsed: false };
   if (!ticketsAvailable) return { success: true, skipped: true, message: 'No hay boosts disponibles.', screenshots: [], details: { execution, ticketsAvailable: 0, availabilityCheckedAt: new Date().toISOString() } };
+  const resolveIdentity = createApiModelIdentityResolver({ post, persistIdentity });
   for (const design of candidates) {
-    const target = await post('/api/cxy/v3/model/modelGroupDetail', { id: design.modelGroupId || modelSlugFromUrl(design.url) });
+    const identity = await resolveIdentity(design);
+    if (!identity.id) {
+      recordFallback('API_BOOST_MODEL_ID_UNRESOLVED', 'model-identity', null, '', design, { resolution: identity.diagnostic });
+      continue;
+    }
+    const target = await post('/api/cxy/v3/model/modelGroupDetail', { id: identity.id });
     const model = target.result?.groupItem;
     const owner = String(model?.userInfo?.userId || model?.userId || '');
-    if (!target.ok || !/^[a-f0-9]{24}$/i.test(String(model?.id || '')) || !owner || owner === String(ownUserId)) {
+    if (!target.ok || String(model?.id || '').toLowerCase() !== identity.id || !owner || owner === String(ownUserId)
+      || (design.ownerUserId && String(design.ownerUserId) !== owner)) {
       recordFallback('API_BOOST_MODEL_UNAVAILABLE', 'model-detail', target, '/api/cxy/v3/model/modelGroupDetail', design);
       continue;
     }

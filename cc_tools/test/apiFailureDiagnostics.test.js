@@ -137,7 +137,7 @@ for (const afterDone of [false, true]) test(`el check-in registra antes, envío 
   assert.equal(trace.after.hasDid, afterDone);
   assert.equal(calls.filter(endpoint => endpoint.endsWith('checkinV2')).length, 1);
   assert.equal(calls.filter(endpoint => endpoint.endsWith('getLastCheckin')).length, 2);
-  if (!afterDone) assert.equal(result.details.diagnostics[0].code, 'CHECKIN_API_RESULT_UNCONFIRMED');
+  if (!afterDone) assert.equal(result.details.diagnostics[0].code, 'CHECKIN_API_REJECTED');
 });
 
 test('un check-in ya confirmado registra que no se intentó otra mutación', async t => {

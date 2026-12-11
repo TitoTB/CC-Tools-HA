@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.57
+
+- El check-in usa el servidor web de Creality Cloud observado en la captura real, manteniendo el cuerpo JSON vacío y las cabeceras de sesión. El resto de acciones conserva su servidor API.
+- Confirma el check-in con el estado posterior o un registro del día actual en el historial, respetando la zona horaria. Tolera actualizaciones retrasadas mediante lecturas limitadas; no interpreta el hasDid del envío como resultado final ni repite una acción enviada.
+- Distingue el rechazo explícito del check-in de un resultado incierto e identifica el servidor consultado en los diagnósticos, sin incluir credenciales.
+- Colecciones y boosts resuelven por API el identificador real de diseños antiguos a partir del historial de descargas. Guardan el ID verificado sin modificar el UUID local ni las acciones realizadas; nunca envían el alias como ID del modelo.
+- Omite candidatos sin identidad verificable y continúa con otros. Comprueba coincidencias, autor e identidad del detalle, y conserva un diagnóstico cuando no se puede resolver ningún candidato.
+
 ## 1.0.56
 
 - Conserva en los diagnósticos API el endpoint, método, código HTTP, código interno, mensaje depurado del servidor e identificador de respuesta. Distingue timeouts y respuestas no JSON sin volcar cuerpos completos, cabeceras, credenciales ni contenido privado de los comentarios.

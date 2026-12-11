@@ -25,7 +25,7 @@ test('un sorteo con respuesta perdida no consume un segundo boleto', async () =>
 
 test('boost API conserva premio de lotería y confirma la acción sin navegador', async () => {
   const paths = [];
-  const result = await tryApiBoost([{ id: 'local', title: 'Model', url: 'https://www.crealitycloud.com/es/model-detail/example' }], 'self', {
+  const result = await tryApiBoost([{ id: 'local', modelGroupId: '000000000000000000000001', title: 'Model', url: 'https://www.crealitycloud.com/es/model-detail/example' }], 'self', {
     markBoosted: async () => ({ id: 'local', title: 'Model' }),
     verify: (raffle) => ({ status: raffle.status === 'completed' ? 'lottery_completed' : 'lottery_unverified' }),
     raffle: async () => ({ status: 'completed', channel: 'api', prizes: ['1GB Cloud Storage'] }),

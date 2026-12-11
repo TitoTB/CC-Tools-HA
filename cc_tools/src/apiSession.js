@@ -3,6 +3,7 @@ import { buildApiDiagnostic } from './apiDiagnostics.js';
 
 const allowed = /^__cxy_(?:token|uid|session|duid|app_id|app_ver|platform|os_ver|brand|app_ch|timezone|os_lang)_$/i;
 let headers = null;
+const webCheckinPaths = new Set(['/api/cxy/v2/task/getLastCheckin', '/api/cxy/v2/task/checkinV2', '/api/cxy/v2/task/checkinV2History']);
 
 export function rememberApiSession(requestHeaders = {}) {
   const selected = Object.fromEntries(Object.entries(requestHeaders)
@@ -16,14 +17,18 @@ export function rememberApiSession(requestHeaders = {}) {
 export function clearApiSession() { headers = null; }
 
 export async function apiPost(path, body = {}, { signal } = {}) {
-  if (!headers) return { ok: false, reason: 'NO_SESSION', diagnostic: buildApiDiagnostic({ endpoint: path, reason: 'NO_SESSION' }) };
+  const webCheckin = webCheckinPaths.has(path);
+  const endpoint = `${webCheckin ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com'}${path}`;
+  if (!headers) return { ok: false, reason: 'NO_SESSION', diagnostic: buildApiDiagnostic({ endpoint, reason: 'NO_SESSION' }) };
   const sessionHeaders = headers;
   let stage = 'request';
   let httpStatus = null;
   try {
-    const response = await fetch(`https://api.crealitycloud.com${path}`, {
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { ...sessionHeaders, __cxy_requestid_: crypto.randomUUID(), 'content-type': 'application/json; charset=utf-8' },
+      headers: { ...sessionHeaders, __cxy_requestid_: crypto.randomUUID(), 'content-type': 'application/json; charset=utf-8',
+        ...(webCheckin ? { origin: 'https://www.crealitycloud.com' } : {}) },
+      ...(webCheckin ? { redirect: 'error' } : {}),
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
     });
@@ -31,12 +36,12 @@ export async function apiPost(path, body = {}, { signal } = {}) {
     stage = 'response-json';
     const payload = await response.json();
     const reason = payload?.code === 4 ? 'LOGIN_REQUIRED' : !response.ok || payload?.code !== 0 ? 'API_ERROR' : '';
-    const diagnostic = buildApiDiagnostic({ endpoint: path, httpStatus, payload, reason }, { sessionHeaders, body });
+    const diagnostic = buildApiDiagnostic({ endpoint, httpStatus, payload, reason }, { sessionHeaders, body });
     if (reason === 'LOGIN_REQUIRED') clearApiSession();
     if (reason) return { ok: false, reason, code: payload?.code, httpStatus, message: diagnostic.serverMessage, diagnostic };
     return { ok: true, result: payload.result, diagnostic };
   } catch (error) {
-    return { ok: false, reason: 'NETWORK_ERROR', diagnostic: buildApiDiagnostic({ endpoint: path, httpStatus, reason: 'NETWORK_ERROR',
+    return { ok: false, reason: 'NETWORK_ERROR', diagnostic: buildApiDiagnostic({ endpoint, httpStatus, reason: 'NETWORK_ERROR',
       errorType: ['AbortError', 'TimeoutError'].includes(error?.name) ? 'timeout' : stage === 'response-json' ? 'invalid-json' : 'network' }) };
   }
 }
