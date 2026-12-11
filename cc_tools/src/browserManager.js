@@ -204,7 +204,7 @@ export async function attemptRememberedSessionLogin(options = {}) {
       return { attempted: true, ...session, authenticated: true, channel: 'api', userId };
     }
     const config = await readConfig();
-    const automatic = await recoverApiSession({ enabled: config.crealitySession?.autoLoginEnabled === true, expectedUserId: expectedUserId || config.crealityProfile?.userId || '' });
+    const automatic = await recoverApiSession({ enabled: config.crealitySession?.autoLoginEnabled === true, expectedUserId: expectedUserId || config.crealityProfile?.userId || '', timezone: config.timezone });
     if (automatic.authenticated) {
       const session = await confirmAuthenticatedSession();
       return { ...automatic, ...session };
@@ -491,7 +491,7 @@ async function closeActiveContext() {
   return closingContext;
 }
 
-async function captureApiAccountFromBrowser(context) {
+async function captureApiAccountFromBrowser(context, requestHeaders = {}) {
   const config = await readConfig();
   const enabled = config.crealitySession?.autoLoginEnabled === true;
   let timer;
@@ -501,7 +501,7 @@ async function captureApiAccountFromBrowser(context) {
       state = await Promise.race([context.storageState(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Account snapshot timed out')), 3000); })]);
     } finally { clearTimeout(timer); }
   }
-  await captureRememberedApiAccount(state, enabled, config.crealityProfile?.userId || '');
+  await captureRememberedApiAccount(state, enabled, config.crealityProfile?.userId || '', undefined, { requestHeaders, timezone: config.timezone });
 }
 
 async function assertAuthenticatedSession(context, preferredPage = null) {
@@ -538,7 +538,7 @@ async function assertAuthenticatedSession(context, preferredPage = null) {
       if (profileState === 'authenticated') {
         const requestHeaders = await profileResponse.request().allHeaders().catch(() => ({}));
         rememberApiSession(requestHeaders);
-        await captureApiAccountFromBrowser(context).catch(() => {});
+        await captureApiAccountFromBrowser(context, requestHeaders).catch(() => {});
       }
       if (profileState === 'logged_out') {
         clearApiSession();

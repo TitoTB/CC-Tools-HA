@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.58
+
+- Conserva los metadatos completos y verificados del cliente al recordar y recuperar la cuenta: zona horaria, marca, canal, sistema operativo, versión, plataforma, idioma e identificador del cliente. Corrige el Invalid Parameter reproducido en boosts y validación de comentarios con las cabeceras incompletas del inicio automático.
+- Completa las cuentas guardadas por versiones anteriores y actualiza su archivo privado tras verificar el usuario. Reutiliza únicamente los metadatos de esa cuenta; instala el token API nuevo obtenido mediante OAuth y no persiste ese token temporal ni contraseñas, cookies o cabeceras de autenticación antiguas como metadatos.
+- Mantiene los metadatos al cerrar el navegador y recalcula el desfase horario al recuperar la sesión, respetando la zona configurada y el horario de verano. Las sesiones capturadas parcialmente también completan los campos requeridos antes de las peticiones API.
+- Verifica la conservación de cabeceras a través de OAuth y de las consultas posteriores de boosts, validación de comentarios y check-in. Comprobados en el servicio real el saldo de boosts, la validación de texto y el estado/historial del check-in usando cabeceras reconstruidas, sin aplicar boosts, publicar comentarios ni repetir el check-in.
+
 ## 1.0.57
 
 - El check-in usa el servidor web de Creality Cloud observado en la captura real, manteniendo el cuerpo JSON vacío y las cabeceras de sesión. El resto de acciones conserva su servidor API.

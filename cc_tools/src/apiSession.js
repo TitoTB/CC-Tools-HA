@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { buildApiDiagnostic } from './apiDiagnostics.js';
+import { completeApiClientMetadata } from './apiClientMetadata.js';
 
 const allowed = /^__cxy_(?:token|uid|session|duid|app_id|app_ver|platform|os_ver|brand|app_ch|timezone|os_lang)_$/i;
 let headers = null;
@@ -10,7 +11,7 @@ export function rememberApiSession(requestHeaders = {}) {
     .filter(([key, value]) => allowed.test(key) && value)
     .map(([key, value]) => [key.toLowerCase(), String(value)]));
   if (!selected.__cxy_token_ || !selected.__cxy_uid_) return false;
-  headers = selected;
+  headers = { ...selected, ...completeApiClientMetadata(selected) };
   return true;
 }
 
