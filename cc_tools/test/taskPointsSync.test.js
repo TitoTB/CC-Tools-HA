@@ -25,7 +25,8 @@ async function setup(t, respond) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const target = new URL(url);
-    assert.equal(target.origin, 'https://api.crealitycloud.com');
+    const checkin = ['/api/cxy/v2/task/getLastCheckin', '/api/cxy/v2/task/checkinV2', '/api/cxy/v2/task/checkinV2History'].includes(target.pathname);
+    assert.equal(target.origin, checkin ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com');
     calls.push(target.pathname);
     const result = respond(target.pathname, JSON.parse(options.body), calls);
     return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
