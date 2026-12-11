@@ -12,9 +12,8 @@ import {
   observeCrealityPage
 } from './crealityDiagnostics.js';
 import { readPointsSummary, readApiPointsSummary } from './pointsCounter.js';
-import { apiPost } from './apiSession.js';
 import { runApiLottery } from './apiLottery.js';
-import { summarizeApiResponse } from './apiDiagnostics.js';
+import { runApiCheckin } from './apiCheckin.js';
 
 const CHECKIN_URL = 'https://www.crealitycloud.com/check-in';
 const CHECKIN_BUTTON_SELECTOR = '.sign-in-action .sign-in-btn';
@@ -36,45 +35,36 @@ export async function closeLoginBrowser() {
 }
 
 export async function runCrealityCheckin(options = {}) {
-  const apiTrace = {};
-  {
-    const before = await apiPost('/api/cxy/v2/task/getLastCheckin');
-    apiTrace.before = { api: summarizeApiResponse(before, '/api/cxy/v2/task/getLastCheckin'), hasDid: typeof before.result?.hasDid === 'boolean' ? before.result.hasDid : null };
-    if (before.ok && typeof before.result?.hasDid === 'boolean') {
-      const execution = { channel: 'api', label: 'API', fallbackUsed: false };
-      const attempt = before.result.hasDid ? { ok: true } : await apiPost('/api/cxy/v2/task/checkinV2');
-      const after = before.result.hasDid ? before : await apiPost('/api/cxy/v2/task/getLastCheckin');
-      apiTrace.submission = { attempted: !before.result.hasDid, api: before.result.hasDid ? null : summarizeApiResponse(attempt, '/api/cxy/v2/task/checkinV2') };
-      apiTrace.after = { api: summarizeApiResponse(after, '/api/cxy/v2/task/getLastCheckin'), hasDid: typeof after.result?.hasDid === 'boolean' ? after.result.hasDid : null };
-      if (after.ok && after.result?.hasDid === true) {
-        const checkin = { success: true, status: before.result.hasDid ? 'already_done' : 'completed_now' };
-        let raffle = null;
-        const screenshots = [];
-        if (!options.skipRaffle) {
-          const pointsBefore = await readApiPointsSummary({ timezone: options.timezone });
-          raffle = await runApiLottery(6);
-          if (!raffle) {
-            try {
-              raffle = await withAutomationBrowser({}, async (context) => {
-                const page = context.pages()[0] || await context.newPage();
-                return executeRaffle(page, screenshots, { activeChannel: 6, skipApi: true });
-              });
-            } catch { raffle = { success: false, status: 'draw_failed', prizes: [], reason: 'Check-in confirmado; lotería pendiente.' }; }
-            execution.channel = 'mixed'; execution.label = 'API (check-in) + Playwright (lotería)'; execution.fallbackUsed = true;
-          }
-          const pointsAfter = await readApiPointsSummary({ timezone: options.timezone });
-          raffle = reconcileRafflePoints(raffle, pointsBefore, pointsAfter);
+  const outcome = await runApiCheckin({ timezone: options.timezone });
+  const apiTrace = outcome.trace;
+  if (!outcome.fallback) {
+    const execution = { channel: 'api', label: 'API', fallbackUsed: false };
+    if (outcome.checkin.success) {
+      const checkin = outcome.checkin;
+      let raffle = null;
+      const screenshots = [];
+      if (!options.skipRaffle) {
+        const pointsBefore = await readApiPointsSummary({ timezone: options.timezone });
+        raffle = await runApiLottery(6);
+        if (!raffle) {
+          try {
+            raffle = await withAutomationBrowser({}, async (context) => {
+              const page = context.pages()[0] || await context.newPage();
+              return executeRaffle(page, screenshots, { activeChannel: 6, skipApi: true });
+            });
+          } catch { raffle = { success: false, status: 'draw_failed', prizes: [], reason: 'Check-in confirmado; lotería pendiente.' }; }
+          execution.channel = 'mixed'; execution.label = 'API (check-in) + Playwright (lotería)'; execution.fallbackUsed = true;
         }
-        const pointsSummary = await readApiPointsSummary({ timezone: options.timezone });
-        return { success: true, message: options.skipRaffle ? manualCheckinMessage(checkin) : buildCheckinRunMessage(checkin, raffle), screenshots, details: { ...checkinDetails(checkin, raffle, pointsSummary), execution, checkinApiTrace: apiTrace } };
+        const pointsAfter = await readApiPointsSummary({ timezone: options.timezone });
+        raffle = reconcileRafflePoints(raffle, pointsBefore, pointsAfter);
       }
-      return {
-        success: false, message: 'No se pudo confirmar el resultado del check-in por API. Comprueba su estado antes de reintentarlo.', screenshots: [],
-        details: { execution, checkin: { success: false, status: 'unverified', reason: attempt.reason || after.reason || 'Resultado no confirmado' },
-          checkinApiTrace: apiTrace, diagnostics: [{ code: 'CHECKIN_API_RESULT_UNCONFIRMED', category: 'action', systemic: false,
-            message: 'No se confirmó el check-in. Se conservan las respuestas anterior, de envío y posterior; no se repetirá automáticamente mediante el navegador.', technical: apiTrace }] }
-      };
+      const pointsSummary = await readApiPointsSummary({ timezone: options.timezone });
+      return { success: true, message: options.skipRaffle ? manualCheckinMessage(checkin) : buildCheckinRunMessage(checkin, raffle), screenshots, details: { ...checkinDetails(checkin, raffle, pointsSummary), execution, checkinApiTrace: apiTrace } };
     }
+    return {
+      success: false, message: outcome.diagnostic.message, screenshots: [],
+      details: { execution, checkin: outcome.checkin, checkinApiTrace: apiTrace, diagnostics: [outcome.diagnostic] }
+    };
   }
   const fallbackExecution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true,
     fallbackReason: `API_CHECKIN_${apiTrace.before.api.reason || 'STATE_UNRECOGNIZED'}`, fallbackContext: apiTrace };

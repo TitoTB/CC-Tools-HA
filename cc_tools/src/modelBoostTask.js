@@ -9,7 +9,7 @@ import {
 } from './crealityDiagnostics.js';
 import { forwardAuthenticationHeaders } from './finishPrintDiscovery.js';
 import { readPointsSummary } from './pointsCounter.js';
-import { markDesignBoosted, readDesigns, readRuns, updateDesignOwnership } from './storage.js';
+import { markDesignBoosted, readDesigns, readRuns, updateDesignOwnership, updateDesignMetadata } from './storage.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { readApiBoostAvailability } from './apiBoostAvailability.js';
 import { tryApiBoost } from './apiBoost.js';
@@ -49,6 +49,7 @@ export async function runModelBoost(taskConfig = {}) {
   const apiBoost = await tryApiBoost(candidates, taskConfig.ownUserId, {
     trace: apiTrace,
     markBoosted: markDesignBoosted,
+    persistIdentity: (id, metadata) => updateDesignMetadata(id, metadata, taskConfig.ownUserId),
     verify: verifyBoostLottery,
     raffle: async () => {
       const trace = {};

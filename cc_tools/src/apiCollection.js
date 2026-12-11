@@ -1,6 +1,6 @@
 import { apiPost } from './apiSession.js';
 import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
-import { modelSlugFromUrl } from './modelIdentity.js';
+import { createApiModelIdentityResolver } from './apiModelIdentity.js';
 import { findIncentiveTaskRecord, progressFromIncentiveTaskRecord, compareIncentiveProgress } from './incentiveTasks.js';
 
 const TITLE = 'Collection Models';
@@ -23,7 +23,7 @@ export async function runCollectionWithSession(candidates, ownUserId, { bootstra
   }
 }
 
-export async function runApiCollection(candidates, ownUserId, { markAction, post = apiPost, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export async function runApiCollection(candidates, ownUserId, { markAction, persistIdentity, post = apiPost, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const blocked = new Set(['credited', 'already_applied', 'applied_uncredited', 'ambiguous']);
   candidates = candidates.filter((design) => !design.collectionCompleted && design.indexedOnly !== true && !blocked.has(design.collectionActionState));
   const details = { execution, acted: [], alreadyApplied: [], failures: [] };
@@ -63,15 +63,19 @@ export async function runApiCollection(candidates, ownUserId, { markAction, post
     details.rewardVerification = { status: 'already_completed', before, after: before };
     return result(true, 'La recompensa diaria de colección ya estaba completada.', { skipped: true });
   }
+  const resolveIdentity = createApiModelIdentityResolver({ post, persistIdentity });
+  const unresolved = [];
   for (const design of candidates) {
-    const id = String(design.modelGroupId || modelSlugFromUrl(design.url));
-    if (!id) continue;
+    const identity = await resolveIdentity(design);
+    const id = identity.id;
+    if (!id) { unresolved.push(identity.diagnostic); continue; }
     const target = await read('/api/cxy/v3/model/modelGroupDetail', { id }, design);
     const model = target?.groupItem;
     const modelId = String(model?.id || '');
     const owner = String(model?.userInfo?.userId || model?.userId || '');
     const identityMatches = /^[a-f0-9]{24}$/i.test(id) ? id.toLowerCase() === modelId.toLowerCase() : String(model?.urlAlias || '').toLowerCase() === id.toLowerCase();
-    if (!/^[a-f0-9]{24}$/i.test(modelId) || !identityMatches || !owner || owner === userId || typeof model.isCollection !== 'boolean') continue;
+    if (!/^[a-f0-9]{24}$/i.test(modelId) || !identityMatches || !owner || owner === userId
+      || (design.ownerUserId && String(design.ownerUserId) !== owner) || typeof model.isCollection !== 'boolean') continue;
     if (model.isCollection) {
       const verification = { status: 'already_applied', checkedAt: new Date().toISOString() };
       const updated = await markAction(design.id, actionKey, 'already_applied', verification);
@@ -118,5 +122,7 @@ export async function runApiCollection(candidates, ownUserId, { markAction, post
     return result(true, 'Diseño añadido a la colección. Recompensa acreditada.');
   }
   if (details.alreadyApplied.length) return result(true, 'Los diseños comprobados ya estaban en la colección; se han registrado sin repetirlos.', { skipped: true });
-  throw failure('COLLECTION_TARGET_NOT_VERIFIED', 'No se encontró un diseño descargado cuyo estado y propietario se pudieran comprobar. No se ha enviado ninguna acción.');
+  const error = failure('COLLECTION_TARGET_NOT_VERIFIED', 'No se encontró un diseño descargado cuyo estado y propietario se pudieran comprobar. No se ha enviado ninguna acción.');
+  if (unresolved.length) error.technical = JSON.stringify({ stage: 'model-identity', unresolved: unresolved.slice(0, 15) });
+  throw error;
 }

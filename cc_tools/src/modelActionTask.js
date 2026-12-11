@@ -1,4 +1,4 @@
-import { appendDesign, readDesigns, updateDesignAction, updateDesignOwnership } from './storage.js';
+import { appendDesign, readDesigns, updateDesignAction, updateDesignOwnership, updateDesignMetadata } from './storage.js';
 import { withAutomationBrowser } from './browserManager.js';
 import {
   captureDiagnosticImage,
@@ -62,6 +62,7 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
   if (actionKey === 'add_to_collection') {
     return runCollectionWithSession(candidates.filter((design) => design.indexedOnly !== true), options.ownUserId, {
       markAction: updateDesignAction,
+      persistIdentity: (id, metadata) => updateDesignMetadata(id, metadata, options.ownUserId),
       bootstrap: (callback) => withAutomationBrowser({}, callback)
     });
   }

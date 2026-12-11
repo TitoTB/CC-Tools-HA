@@ -558,6 +558,7 @@ export async function updateDesignMetadata(designId, metadata = {}, ownUserId = 
     if (!design) return null;
 
     const ownerUserId = String(metadata.ownerUserId || '').trim();
+    if (/^[a-f0-9]{24}$/i.test(String(metadata.modelGroupId || ''))) design.modelGroupId = String(metadata.modelGroupId).toLowerCase();
     if (metadata.author) design.author = String(metadata.author).trim();
     if (metadata.authorUrl) design.authorUrl = String(metadata.authorUrl).trim();
     if (metadata.category) design.category = String(metadata.category).trim();

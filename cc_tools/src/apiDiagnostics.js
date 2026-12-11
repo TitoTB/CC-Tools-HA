@@ -33,6 +33,7 @@ export function buildApiDiagnostic({ endpoint, method = 'POST', httpStatus = nul
   const requestId = cleanMessage(payload?.reqId || payload?.requestId || '', privateValues);
   return {
     endpoint: endpointPath(endpoint), method: method === 'GET' ? 'GET' : 'POST',
+    serviceHost: new URL(endpoint, 'https://api.crealitycloud.com').hostname === 'www.crealitycloud.com' ? 'www.crealitycloud.com' : 'api.crealitycloud.com',
     httpStatus: Number.isFinite(httpStatus) ? httpStatus : null,
     responseCode: scalarCode(payload?.code), reason: String(reason).replace(/[^A-Z_]/g, '').slice(0, 80),
     serverMessage: cleanMessage(payload?.msg || payload?.message || '', privateValues),
@@ -46,6 +47,7 @@ export function summarizeApiResponse(response, endpoint = '', method = 'POST') {
   const source = response?.diagnostic;
   return {
     endpoint: endpointPath(source?.endpoint || endpoint), method: source?.method || method,
+    ...(source?.serviceHost ? { serviceHost: source.serviceHost } : {}),
     httpStatus: source?.httpStatus ?? response?.httpStatus ?? null,
     responseCode: scalarCode(source?.responseCode ?? response?.code),
     reason: source?.reason || response?.reason || '',
