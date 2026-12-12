@@ -146,11 +146,15 @@ export async function runCrealityCheckin(options = {}) {
     } finally {
       observer.stop();
     }
-  }).then(result => ({ ...result, details: { ...result.details, execution: result.details?.execution || fallbackExecution, checkinApiTrace: apiTrace } })).catch(error => {
+  }).then(result => checkinFallbackResult(result, fallbackExecution, apiTrace)).catch(error => {
     error.execution = error.execution || fallbackExecution;
     error.technical = { browser: error.technical || null, apiPreparation: apiTrace };
     throw error;
   });
+}
+
+export function checkinFallbackResult(result, execution, apiTrace) {
+  return { ...result, details: { ...result.details, execution, checkinApiTrace: apiTrace } };
 }
 
 async function executeCheckin(page, screenshots, observer) {

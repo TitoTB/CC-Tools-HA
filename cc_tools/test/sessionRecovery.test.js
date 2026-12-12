@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticLoginFailureMessage, sessionClosedNotification } from '../src/sessionRecovery.js';
+import { attemptAutomaticSessionRecovery, automaticLoginFailureMessage, sessionClosedNotification } from '../src/sessionRecovery.js';
+
+test('preflight preserves retry cooldown after a failed recovery and respects disabled automatic login', async () => {
+  const current = { automationHealth: { state: 'active' }, crealitySession: { autoLoginEnabled: true,
+    autoLoginLastAttemptAt: new Date().toISOString(), autoLoginLastStatus: 'error' } };
+  assert.equal((await attemptAutomaticSessionRecovery(current, { preflight: true })).reason, 'RETRY_NOT_DUE');
+  current.crealitySession.autoLoginEnabled = false;
+  assert.equal((await attemptAutomaticSessionRecovery(current, { preflight: true })).reason, 'AUTO_LOGIN_DISABLED');
+});
 
 test('explica cuándo el inicio automático volverá a intentarse', () => {
   const recovery = {

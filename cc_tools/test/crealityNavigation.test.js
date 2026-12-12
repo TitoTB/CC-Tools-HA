@@ -23,6 +23,22 @@ test('compara el destino conservando los parámetros solicitados', () => {
   );
 });
 
+test('accepts only known locale changes of the same official model and preserves its parameters', () => {
+  assert.equal(sameNavigationTarget('https://www.crealitycloud.com/model-detail/goalkeeper?profileId=abc',
+    'https://www.crealitycloud.com/es/model-detail/goalkeeper?profileId=abc'), true);
+  assert.equal(sameNavigationTarget('https://www.crealitycloud.com/fr/model-detail/goalkeeper',
+    'https://www.crealitycloud.com/es/model-detail/goalkeeper'), true);
+  for (const current of ['https://www.crealitycloud.com/model-detail/other?profileId=abc',
+    'https://www.crealitycloud.com/model-detail/goalkeeper?profileId=different',
+    'https://www.crealitycloud.com/model-detail/goalkeeper',
+    'https://other.invalid/es/model-detail/goalkeeper?profileId=abc',
+    'http://www.crealitycloud.com/model-detail/goalkeeper?profileId=abc',
+    'https://www.crealitycloud.com/invented/model-detail/goalkeeper?profileId=abc']) {
+    assert.equal(sameNavigationTarget(current, 'https://www.crealitycloud.com/es/model-detail/goalkeeper?profileId=abc'), false);
+  }
+  assert.equal(sameNavigationTarget('https://other.invalid/model-detail/a', 'https://other.invalid/es/model-detail/a'), false);
+});
+
 test('acepta una navegación lenta cuando el documento solicitado ya está disponible', async () => {
   const target = 'https://www.crealitycloud.com/es/incentive-points?thirdType=earn-points';
   const timeout = new Error('page.goto: Timeout 45000ms exceeded.');

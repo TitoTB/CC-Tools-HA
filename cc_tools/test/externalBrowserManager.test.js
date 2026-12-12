@@ -29,7 +29,7 @@ function fixture() {
     .replace(/^import[^\n]+;\r?$/gm, '').replace(/^export /gm, '');
   vm.runInContext(source + `
     recoverBrowserProfile = async () => ({ recovered: true });
-    assertAuthenticatedSession = async () => ({ confirmAuthenticated: false });
+    assertAuthenticatedSession = async () => ({ allowTask: true, confirmAuthenticated: true });
   `, scope);
   return { scope, launches };
 }
@@ -53,6 +53,17 @@ test('automatización, recuperación y acceso manual usan el mismo perfil extern
     assert.equal(launch.options.headless, false);
     assert.equal(launch.context.closed, true);
   }
+});
+
+test('a browser with an inconclusive session closes without executing the task callback', async () => {
+  const { scope, launches } = fixture();
+  scope.assertAuthenticatedSession = async () => ({ allowTask: false, confirmAuthenticated: false });
+  let executed = false;
+  await assert.rejects(scope.withAutomationBrowser({}, async () => { executed = true; }), {
+    code: 'SESSION_CHECK_UNAVAILABLE', systemic: false
+  });
+  assert.equal(executed, false);
+  assert.equal(launches[0].context.closed, true);
 });
 
 test('una sesión API válida evita abrir Chromium para comprobar o recuperar el acceso', async () => {

@@ -32,7 +32,7 @@ export function sameNavigationTarget(currentUrl, requestedUrl) {
     const current = new URL(currentUrl);
     const requested = new URL(requestedUrl);
     return current.origin === requested.origin
-      && trimTrailingSlash(current.pathname) === trimTrailingSlash(requested.pathname)
+      && navigationPath(current) === navigationPath(requested)
       && Array.from(requested.searchParams.entries())
         .every(([name, value]) => current.searchParams.get(name) === value);
   } catch {
@@ -58,4 +58,13 @@ function navigationTargetError(currentUrl, requestedUrl) {
 
 function trimTrailingSlash(value) {
   return String(value || '').replace(/\/+$/, '') || '/';
+}
+
+function navigationPath(url) {
+  const pathname = trimTrailingSlash(url.pathname);
+  // Only a known locale prefix on the official Creality site is interchangeable.
+  // Preserve the model/category identifier, origin and all requested parameters.
+  return url.origin === 'https://www.crealitycloud.com'
+    ? pathname.replace(/^\/(?:es|en|de|fr|it|pt|ja|ko|ru|zh|zh-cn|zh-tw)(?=\/|$)/i, '') || '/'
+    : pathname;
 }

@@ -386,6 +386,9 @@ function indicatesBusinessFailure(body) {
 }
 
 function classifyTrace({ relevant, relevantFailures, rejected, rateLimited, challenge, pageDiagnostic }) {
+  if (pageDiagnostic?.code === 'LOGIN_REQUIRED') {
+    return { code: 'LOGIN_REQUIRED', message: pageDiagnostic.message || 'La sesión de Creality Cloud ha caducado o no está iniciada.', systemic: true };
+  }
   if (rateLimited || pageDiagnostic?.code === 'RATE_LIMITED') {
     return {
       code: 'RATE_LIMIT_CONFIRMED',

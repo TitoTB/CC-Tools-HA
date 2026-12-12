@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.59
+
+- Recupera la sesión API antes de ejecutar tareas manuales o programadas y antes de verificar impresiones pendientes cuando faltan credenciales en memoria. Comprueba la cuenta configurada y vuelve a comprobar las credenciales si la lectura inicial de puntos invalida el token.
+- Permite recuperar la cuenta al arrancar después de un acceso automático correcto, sin esperar al intervalo de reintento. Los intentos fallidos conservan el límite de reintentos y se respeta el interruptor de inicio automático.
+- Una comprobación inconclusa impide ejecutar acciones en el navegador sin declarar cerrada la sesión. Las tareas programadas conservan su posición y registran el motivo antes de reintentarse; la preparación de la sesión queda dentro del límite de ejecución y no inicia la acción si se cancela.
+- Conserva LOGIN_REQUIRED si un clic termina en la página de acceso. Un me gusta sin petición aceptada ni recompensa confirmada se registra como no verificado, no como una acción realizada sin puntos. El check-in identifica correctamente el respaldo Playwright y su motivo API.
+- Acepta redirecciones entre rutas de idiomas conocidos del mismo sitio oficial, manteniendo el diseño o categoría, origen y parámetros solicitados. Corrige el falso NAVIGATION_TARGET_MISMATCH al pasar de /es/model-detail a /model-detail.
+
 ## 1.0.58
 
 - Conserva los metadatos completos y verificados del cliente al recordar y recuperar la cuenta: zona horaria, marca, canal, sistema operativo, versión, plataforma, idioma e identificador del cliente. Corrige el Invalid Parameter reproducido en boosts y validación de comentarios con las cabeceras incompletas del inicio automático.

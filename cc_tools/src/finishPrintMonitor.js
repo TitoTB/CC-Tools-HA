@@ -8,6 +8,7 @@ import { sendTelegram } from './telegram.js';
 import { finishPrintProfileForPending, normalizeFinishPrintProfiles } from './finishPrintProfiles.js';
 import { pauseForExpiredSession } from './sessionHealth.js';
 import { attemptAutomaticSessionRecovery, sessionClosedNotification } from './sessionRecovery.js';
+import { ensureTaskApiSession } from './taskSession.js';
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const RETRY_INTERVAL_MS = 5 * 60 * 1000;
@@ -74,6 +75,7 @@ export async function checkPendingFinishPrint() {
   checking = true;
   let refreshPoints = false;
   try {
+    await ensureTaskApiSession(config);
     const result = await verifyVirtualPrint({
       printId: pending.printId,
       gcodeId: pending.file?.id,
