@@ -8,7 +8,7 @@ import { writeConfig } from './storage.js';
 
 export async function attemptAutomaticSessionRecovery(config, options = {}) {
   const health = config.automationHealth || {};
-  if (health.state !== 'paused' || health.reasonCode !== 'LOGIN_REQUIRED') {
+  if (options.preflight !== true && (health.state !== 'paused' || health.reasonCode !== 'LOGIN_REQUIRED')) {
     return { attempted: false, recovered: false, reason: 'SESSION_NOT_PAUSED' };
   }
   if (config.crealitySession?.autoLoginEnabled !== true) {
@@ -16,7 +16,8 @@ export async function attemptAutomaticSessionRecovery(config, options = {}) {
   }
 
   const now = options.now instanceof Date ? options.now : new Date();
-  if (options.force !== true && !automaticLoginDue(config, now)) {
+  const bootstrapAfterSuccess = options.preflight === true && config.crealitySession?.autoLoginLastStatus === 'success';
+  if (options.force !== true && !bootstrapAfterSuccess && !automaticLoginDue(config, now)) {
     return { attempted: false, recovered: false, reason: 'RETRY_NOT_DUE' };
   }
 

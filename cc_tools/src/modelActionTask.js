@@ -197,7 +197,7 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
           undefined,
           { timezone: taskConfig.timezone }
         );
-      const rewardVerification = compareIncentiveProgress(incentiveBefore, incentiveAfter);
+      const rewardVerification = verifyBrowserActionReward(incentiveBefore, incentiveAfter, network);
       rewardVerification.responses = actionEvidence.trace.responses;
       rewardVerification.failedRequests = actionEvidence.trace.failedRequests;
       rewardVerification.network = network;
@@ -227,7 +227,9 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
         }));
         return {
           success: false,
-          message: `${action.label}: punto no acreditado. ${rewardMessage(rewardVerification)}`,
+          message: network.code === 'LOGIN_REQUIRED' ? network.message
+            : network.accepted ? `${action.label}: punto no acreditado. ${rewardMessage(rewardVerification)}`
+              : `${action.label}: acción no confirmada. ${rewardMessage(rewardVerification)}`,
           details: {
             acted: [],
             alreadyApplied,
@@ -507,6 +509,12 @@ async function waitForActionSettlement(page) {
 
 export { compareIncentiveProgress } from './incentiveTasks.js';
 
+export function verifyBrowserActionReward(before, after, network) {
+  const verification = compareIncentiveProgress(before, after);
+  if (!network.accepted && verification.status !== 'credited') verification.status = 'unverified';
+  return verification;
+}
+
 function rewardMessage(verification) {
   const message = ({
     credited: 'Punto acreditado.',
@@ -540,14 +548,14 @@ function rewardDiagnostic(verification, design) {
       : notCredited ? 'ACTION_CONFIRMED_REWARD_NOT_CREDITED' : 'REWARD_VERIFICATION_FAILED';
   return {
     code,
-    category: 'reward',
+    category: network.code === 'LOGIN_REQUIRED' ? 'session' : 'reward',
     systemic: Boolean(network.systemic),
     message: taskCompletionFailed
       ? taskCompletion.message
       : networkSpecific
       ? network.message
       : network.code === 'ACTION_ENDPOINT_NOT_OBSERVED'
-        ? `${network.message} La recompensa diaria no aumentó.`
+        ? `${network.message} La acción y su recompensa no están confirmadas.`
         : notCredited
           ? 'El endpoint aceptó la acción, pero Creality Cloud no acreditó la recompensa diaria.'
           : 'No se pudo verificar la recompensa diaria después de aplicar la acción.',

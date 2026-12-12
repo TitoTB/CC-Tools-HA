@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   chooseCandidates,
   compareIncentiveProgress,
-  isLikeControlActive
+  isLikeControlActive,
+  verifyBrowserActionReward
 } from '../src/modelActionTask.js';
 import {
   analyzeActionResponses,
@@ -29,6 +30,21 @@ test('distingue una acción completada sin punto acreditado', () => {
     progress(0, 1)
   );
   assert.equal(result.status, 'not_credited');
+});
+
+test('a login redirect retains the authentication cause and never claims an action without reward', () => {
+  const network = analyzeActionTrace({ responses: [{ method: 'GET', status: 200, url: 'https://id.creality.com/connect' }] },
+    'like_model', { code: 'LOGIN_REQUIRED', message: 'Sesión cerrada' });
+  assert.equal(network.code, 'LOGIN_REQUIRED');
+  assert.equal(network.systemic, true);
+  assert.equal(network.accepted, false);
+  assert.equal(verifyBrowserActionReward(progress(0, 1), progress(0, 1), network).status, 'unverified');
+});
+
+test('missing action evidence is unverified; an accepted action without progress remains not credited', () => {
+  assert.equal(verifyBrowserActionReward(progress(0, 1), progress(0, 1), { accepted: false }).status, 'unverified');
+  assert.equal(verifyBrowserActionReward(progress(0, 1), progress(0, 1), { accepted: true }).status, 'not_credited');
+  assert.equal(verifyBrowserActionReward(progress(0, 1), progress(1, 1), { accepted: true }).status, 'credited');
 });
 
 test('detecta que la recompensa diaria ya estaba completada', () => {

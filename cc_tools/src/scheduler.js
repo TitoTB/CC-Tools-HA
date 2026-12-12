@@ -33,6 +33,7 @@ import {
   resumeAfterAuthenticatedLogin
 } from './sessionHealth.js';
 import { attemptAutomaticSessionRecovery, sessionClosedNotification } from './sessionRecovery.js';
+import { ensureTaskApiSession } from './taskSession.js';
 
 const TASK_IDS = [
   'creality',
@@ -80,30 +81,38 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
   const timeoutMs = taskExecutionTimeoutMs();
   const runToken = beginSchedulerRun(taskId, source, timeoutMs + 2 * POINTS_SYNC_TIMEOUT_MS, new Date(startedAt));
   cancellationRequest = null;
+  let preparationCancelled = false;
   console.log(`[scheduler] Inicio: ${taskDisplayName(taskId)} · ${source} · límite ${Math.round(timeoutMs / 1000)} s`);
 
   try {
-    await refreshPointsFromApi({ reason: `${taskId}:start` });
-    const config = await readConfig();
-    const taskConfig = config.tasks[taskId];
-    if (taskId === 'finishPrint' && options.finishPrintProfileId) {
-      const profile = normalizeFinishPrintProfiles(taskConfig)
-        .find((item) => item.id === String(options.finishPrintProfileId));
-      if (!profile) {
-        const error = new Error('No se encontró la impresora configurada.');
-        error.code = 'FINISH_PRINT_PROFILE_NOT_FOUND';
-        throw error;
+    const result = await executeWithTimeout((async () => {
+      await ensureTaskApiSession(await readConfig());
+      await refreshPointsFromApi({ reason: `${taskId}:start` });
+      const config = await readConfig();
+      // The points read can itself invalidate an expired token.
+      await ensureTaskApiSession(config);
+      const taskConfig = config.tasks[taskId];
+      if (taskId === 'finishPrint' && options.finishPrintProfileId) {
+        const profile = normalizeFinishPrintProfiles(taskConfig)
+          .find((item) => item.id === String(options.finishPrintProfileId));
+        if (!profile) {
+          const error = new Error('No se encontró la impresora configurada.');
+          error.code = 'FINISH_PRINT_PROFILE_NOT_FOUND';
+          throw error;
+        }
+        activateFinishPrintProfile(taskConfig, profile.id);
+        await writeConfig(config);
       }
-      activateFinishPrintProfile(taskConfig, profile.id);
-      await writeConfig(config);
-    }
-    const result = await executeWithTimeout(
-      executeTask(taskId, taskConfig, { ...options, executionSource: source }, config),
+      if (preparationCancelled || runToken !== activeRunToken || cancellationRequest?.taskId === taskId) {
+        throw Object.assign(new Error('La preparación de la tarea se ha cancelado.'), { code: 'TASK_CANCELLED' });
+      }
+      return executeTask(taskId, taskConfig, { ...options, executionSource: source }, config);
+    })(),
       {
         timeoutMs,
         taskId,
         source,
-        onTimeout: abortAutomationBrowser
+        onTimeout: () => { preparationCancelled = true; return abortAutomationBrowser(); }
       }
     );
     const serviceFailure = transientCrealityServiceFailure(result.details?.incident);
@@ -232,6 +241,11 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
         activateNextFinishPrintProfile(freshConfig.tasks.finishPrint);
       }
       await writeConfig(freshConfig);
+      if (error.sessionPreflight) {
+        await appendExecutionError(taskId, source, startedAt, error, {
+          status: 'skipped', message: `${error.message} Se reintentará automáticamente.`, scheduledFor
+        });
+      }
       return {
         status: 'skipped',
         message: `${error.message} Se reintentará automáticamente.`

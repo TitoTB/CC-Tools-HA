@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  checkinFallbackResult,
   buildCheckinRunMessage,
   dismissReplenishmentReminder,
   raffleFailure,
   reconcileRafflePoints
 } from '../src/crealityTask.js';
+
+test('check-in fallback keeps its API failure reason even when browser result contains default execution metadata', () => {
+  const execution = { channel: 'browser', label: 'Playwright (respaldo)', fallbackUsed: true, fallbackReason: 'API_CHECKIN_NO_SESSION' };
+  const trace = { before: { api: { reason: 'NO_SESSION' } } };
+  const result = checkinFallbackResult({ success: false, details: { execution: { channel: 'browser', fallbackUsed: false }, checkin: { status: 'unknown_state' } } }, execution, trace);
+  assert.deepEqual(result.details.execution, execution);
+  assert.deepEqual(result.details.checkinApiTrace, trace);
+  assert.equal(result.details.checkin.status, 'unknown_state');
+});
 
 test('marca el recordatorio de reposición antes de cerrarlo', async () => {
   const actions = [];

@@ -38,6 +38,7 @@ export async function withAutomationBrowser(options, callback) {
     activeBrowserVersion = activeContext.browser()?.version() || '';
     watchContext(activeContext);
     const sessionCheck = await assertAuthenticatedSession(activeContext);
+    if (!sessionCheck.allowTask) throw sessionCheckUnavailableError(new Error('La comprobación del perfil no confirmó una sesión autenticada.'));
     if (sessionCheck.confirmAuthenticated) await confirmAuthenticatedSession();
     return await callback(activeContext);
   } catch (error) {
@@ -590,7 +591,7 @@ function diagnosticBrowserError(diagnostic) {
 export function sessionCheckOutcome(profileState = 'unknown') {
   const authenticated = profileState === 'authenticated';
   return {
-    allowTask: true,
+    allowTask: authenticated,
     confirmAuthenticated: authenticated,
     state: authenticated ? 'authenticated' : 'inconclusive'
   };

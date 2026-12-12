@@ -16,6 +16,7 @@ export function rememberApiSession(requestHeaders = {}) {
 }
 
 export function clearApiSession() { headers = null; }
+export function apiSessionState() { return { available: Boolean(headers), userId: String(headers?.__cxy_uid_ || '') }; }
 
 export async function apiPost(path, body = {}, { signal } = {}) {
   const webCheckin = webCheckinPaths.has(path);

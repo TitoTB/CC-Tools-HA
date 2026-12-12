@@ -73,9 +73,9 @@ test('no confunde una respuesta desconocida con una sesión cerrada', () => {
   assert.equal(profileSessionState({ code: 503, msg: 'Unavailable' }), 'unknown');
 });
 
-test('una comprobación inconclusa permite la tarea sin confirmar la sesión', () => {
+test('una comprobación inconclusa impide la tarea sin declarar cerrada la sesión', () => {
   assert.deepEqual(sessionCheckOutcome('unknown'), {
-    allowTask: true,
+    allowTask: false,
     confirmAuthenticated: false,
     state: 'inconclusive'
   });
