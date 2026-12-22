@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.60
+
+- Permite abrir una programación existente desde el selector de impresoras y conserva los G-code seleccionados al actualizar la lista.
+- Busca los G-code compatibles por API usando el identificador de la impresora. Recupera el identificador en perfiles antiguos cuando la impresora se puede identificar de forma inequívoca.
+
 ## 1.0.59
 
 - Recupera la sesión API antes de ejecutar tareas manuales o programadas y antes de verificar impresiones pendientes cuando faltan credenciales en memoria. Comprueba la cuenta configurada y vuelve a comprobar las credenciales si la lectura inicial de puntos invalida el token.

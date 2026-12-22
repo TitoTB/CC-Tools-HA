@@ -1760,8 +1760,11 @@ function addFinishPrinterProfile() {
     toast('Selecciona una impresora para añadir su programación.');
     return;
   }
-  if (state.finishPrintDraftProfiles.some((profile) => profile.printerName === printerName)) {
-    toast('Esta impresora ya tiene una programación.');
+  const existing = state.finishPrintDraftProfiles.find((profile) => profile.printerName === printerName);
+  if (existing) {
+    const card = [...fields.finishPrintSetup.querySelectorAll('.finish-printer-profile')]
+      .find((item) => item.dataset.printerProfileId === existing.id);
+    card?.querySelector('.finish-gcode-search')?.focus();
     return;
   }
   const printer = state.finishPrintDiscovery.printers.find((item) => item.name === printerName) || {};
@@ -1794,13 +1797,16 @@ function renderFinishPrinterProfiles() {
   const statusSection = $('#finish-printer-status-section');
   if (statusSection) statusSection.hidden = profiles.length === 0;
   const configuredNames = new Set(profiles.map((profile) => profile.printerName));
-  const availablePrinters = state.finishPrintDiscovery.printers.filter((printer) => !configuredNames.has(printer.name));
-  if (!availablePrinters.some((printer) => printer.name === state.finishPrintPrinterPicker)) {
+  const printerNames = new Set([...state.finishPrintDiscovery.printers.map((printer) => printer.name), ...configuredNames]);
+  if (!printerNames.has(state.finishPrintPrinterPicker)) {
     state.finishPrintPrinterPicker = '';
   }
   const options = [
     '<option value="">Selecciona una impresora</option>',
-    ...availablePrinters.map((printer) => `<option value="${escapeHtml(printer.name)}" ${printer.name === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(printer.name)}</option>`)
+    ...[...printerNames].map((name) => {
+      const label = configuredNames.has(name) ? `${name} (programada)` : name;
+      return `<option value="${escapeHtml(name)}" ${name === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+    })
   ].join('');
   const schedules = profiles.length
     ? profiles.map((profile) => finishPrinterProfileMarkup(profile)).join('')
@@ -1811,7 +1817,7 @@ function renderFinishPrinterProfiles() {
       <select data-finish-printer-picker>${options}</select>
     </label>
     <div class="finish-printer-toolbar-actions">
-      <button class="secondary icon-action-button finish-printer-add" type="button" data-finish-profile-action="add" title="Añadir programación" aria-label="Añadir programación"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M256 80c0-17.7-14.3-32-32-32s-32 14.3-32 32V224H48c-17.7 0-32 14.3-32 32s14.3 32 32 32H192V432c0 17.7 14.3 32 32 32s32-14.3 32-32V288H400c17.7 0 32-14.3 32-32s-14.3-32-32-32H256V80z"/></svg></button>
+      <button class="secondary icon-action-button finish-printer-add" type="button" data-finish-profile-action="add" title="Añadir o editar programación" aria-label="Añadir o editar programación"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M256 80c0-17.7-14.3-32-32-32s-32 14.3-32 32V224H48c-17.7 0-32 14.3-32 32s14.3 32 32 32H192V432c0 17.7 14.3 32 32 32s32-14.3 32-32V288H400c17.7 0 32-14.3 32-32s-14.3-32-32-32H256V80z"/></svg></button>
       <button class="secondary icon-action-button" type="button" data-finish-profile-action="discover-printers" title="Actualizar impresoras" aria-label="Actualizar impresoras"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160H352c-17.7 0-32 14.3-32 32s14.3 32 32 32H463.5c17.7 0 32-14.3 32-32V80c0-17.7-14.3-32-32-32s-32 14.3-32 32v35.2L414.4 97.6c-87.5-87.5-229.3-87.5-316.8 0C73.2 122 55.6 150.7 44.8 181.4c-5.9 16.7 2.9 34.9 19.5 40.8s34.9-2.9 40.8-19.6zM39 289.3c-5 1.5-9.8 4.2-13.7 8.2c-4 4-6.7 8.8-8.1 14c-.8 2.9-1.2 5.9-1.2 8.9V432c0 17.7 14.3 32 32 32s32-14.3 32-32V396.9l17.6 17.5c87.5 87.4 229.3 87.4 316.7 0c24.4-24.4 42.1-53.1 52.9-83.8c5.9-16.7-2.9-34.9-19.5-40.8s-34.9 2.9-40.8 19.5c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0L125.6 352H160c17.7 0 32-14.3 32-32s-14.3-32-32-32H48.4c-3.2 0-6.4 .5-9.4 1.3z"/></svg></button>
       <a class="button-like secondary icon-action-button" href="https://www.crealitycloud.com/es/workbench-beta/?type=1" target="_blank" rel="noopener noreferrer" title="Abrir Banco de trabajo" aria-label="Abrir Banco de trabajo"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M78.6 5C69.1-2.4 55.6-1.5 47 7L7 47c-8.5 8.5-9.4 22-2.1 31.6l80 104c4.5 5.9 11.6 9.4 19 9.4h54.1l109 109c-14.7 29-10 65.4 14.3 89.6l112 112c12.5 12.5 32.8 12.5 45.3 0l64-64c12.5-12.5 12.5-32.8 0-45.3l-112-112c-24.2-24.2-60.6-29-89.6-14.3l-109-109v-54.1c0-7.5-3.5-14.5-9.4-19L78.6 5zM19.9 396.1C7.2 408.8 0 426.1 0 444.1C0 481.6 30.4 512 67.9 512c18 0 35.3-7.2 48-19.9L233.7 374.3c-7.8-20.9-9-43.6-3.6-65.1l-61.7-61.7L19.9 396.1zM512 144c0-10.5-1.1-20.7-3.2-30.5c-2.4-11.2-16.1-14.1-24.2-6l-58.3 58.3-45.2-7.5-7.5-45.2 58.3-58.3c8.1-8.1 5.2-21.8-6-24.2C278.7 1.1 268.5 0 258 0c-54.7 0-102.2 30.4-126.6 75.2l42.3 55c6 7.8 9.3 17.4 9.3 27.2v12.9l65.2 65.2c14.6-8.5 31.5-13.5 49.6-13.5c6.5 0 12.8 .6 19 1.8l10.8-10.8C374.6 232.6 512 199.2 512 144z"/></svg></a>
     </div>
@@ -1965,13 +1971,27 @@ async function handleFinishPrintProfileAction(event) {
     }
     const result = await apiWhenBrowserAvailable('/api/tasks/finish-print/discover-files', {
       method: 'POST',
-      body: { printerName: profile.printerName, printerInterName: profile.printerInterName || '', deviceType: profile.printerDeviceType }
+      body: {
+        profileId: profile.id,
+        printerName: profile.printerName,
+        deviceName: profile.printerDeviceName,
+        printerInterName: profile.printerInterName,
+        deviceType: profile.printerDeviceType
+      }
     }, button);
     button.disabled = false;
     if (result.cancelled) return;
     if (!result.ok) return toast(result.message || errorMessage(result.error, result));
-    profile.availableFiles = result.files || [];
-    profile.discoveryUpdatedAt = new Date().toISOString();
+    state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
+    const currentProfile = state.finishPrintDraftProfiles.find((item) => item.id === id);
+    if (!currentProfile) return;
+    const discovered = result.files || [];
+    const discoveredIds = new Set(discovered.map((file) => file.id));
+    currentProfile.availableFiles = [
+      ...discovered,
+      ...currentProfile.cloudFileRecords.filter((file) => !discoveredIds.has(file.id))
+    ];
+    currentProfile.discoveryUpdatedAt = new Date().toISOString();
     renderFinishPrinterProfiles();
     return toast(`${result.files.length} archivo(s) G-code encontrado(s).`);
   }
@@ -2091,6 +2111,7 @@ async function discoverFinishFiles() {
     method: 'POST',
     body: {
       printerName,
+      deviceName: printer?.deviceName || '',
       printerInterName: printer?.printerInterName || '',
       deviceType: printer?.deviceType
     }

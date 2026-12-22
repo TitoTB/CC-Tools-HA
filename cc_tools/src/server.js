@@ -460,10 +460,16 @@ app.post('/api/tasks/finish-print/discover-printers', async (req, res) => {
 
 app.post('/api/tasks/finish-print/discover-files', async (req, res) => {
   try {
+    const printerName = String(req.body?.printerName || '').trim();
+    const profileId = String(req.body?.profileId || '').trim();
+    const config = await readConfig();
+    const profile = normalizeFinishPrintProfiles(config.tasks.finishPrint)
+      .find((item) => item.id === profileId && item.printerName === printerName);
     const files = await discoverGcodeFiles({
-      name: String(req.body?.printerName || '').trim(),
-      printerInterName: String(req.body?.printerInterName || '').trim(),
-      deviceType: req.body?.deviceType
+      name: printerName,
+      deviceName: String(req.body?.deviceName || '').trim() || profile?.printerDeviceName,
+      printerInterName: String(req.body?.printerInterName || '').trim() || profile?.printerInterName,
+      deviceType: req.body?.deviceType ?? profile?.printerDeviceType
     });
     res.json({ ok: true, files });
   } catch (error) {
