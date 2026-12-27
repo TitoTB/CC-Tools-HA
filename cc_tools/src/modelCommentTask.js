@@ -11,6 +11,19 @@ import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { uploadCommentImage, assertCommentValidation } from './apiCommentImage.js';
 import { beginCommentVerification, commentVerificationDiagnostic, evaluateCommentReward, pendingCommentVerification, recoverCommentPublication } from './commentVerification.js';
 import { readApiPointsSummary } from './pointsCounter.js';
+import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
+
+export function commentSubmissionDiagnostic(response, design, kind) {
+  const api = summarizeApiResponse(response, '/api/cxy/comment/postComment');
+  const identity = diagnosticDesign(design);
+  return {
+    code: 'COMMENT_API_REJECTED', category: 'action', systemic: false,
+    message: `Creality Cloud rechazó el comentario por API (${api.responseCode}).${api.serverMessage ? ' ' + api.serverMessage : ''}`,
+    url: identity?.url || '',
+    technical: { stage: 'comment-submission', api, design: identity, kind,
+      publicationConfirmed: false, automaticReplay: false }
+  };
+}
 
 const INCENTIVES = {
   image: { title: 'Image comments', points: 2, label: 'Comentario con imagen' },
@@ -84,7 +97,12 @@ export async function runModelComment(taskConfig = {}, options = {}) {
         if (!sent.ok) {
           if (sent.reason === 'API_ERROR' && sent.code !== undefined && sent.code !== 0) {
             await markDesignCommented(candidate.id, { kind, actionState: 'rejected', verification: { ...verification, status: 'rejected' } });
-            return { success: false, message: `Creality Cloud rechazó el comentario por API (${sent.code}).`, screenshots: [], details: { execution, commentKind: kind, failures: [{ title: candidate.title, url: candidate.url, error: `Código API: ${sent.code}; HTTP: ${sent.httpStatus || 'desconocido'}.` }] } };
+            const diagnostic = commentSubmissionDiagnostic(sent, candidate, kind);
+            return { success: false, message: diagnostic.message, screenshots: [], details: {
+              execution, commentKind: kind, publicationConfirmed: false,
+              failures: [failureFromDiagnostic(diagnostic, { title: candidate.title, url: candidate.url })],
+              diagnostics: [diagnostic], rewardVerification: { status: 'unverified', before }
+            } };
           }
           const recovered = await recoverCommentPublication(verification);
           if (recovered.confirmed) {

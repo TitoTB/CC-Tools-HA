@@ -3,7 +3,38 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { beginCommentVerification, commentTextHash, evaluateCommentReward, recoverCommentPublication } from '../src/commentVerification.js';
-import { postComment, countTodayComments } from '../src/modelCommentTask.js';
+import { postComment, countTodayComments, commentSubmissionDiagnostic } from '../src/modelCommentTask.js';
+import { commentVerificationDiagnostic } from '../src/commentVerification.js';
+
+test('el rechazo de publicación conserva el diagnóstico depurado de la API', () => {
+  const diagnostic = commentSubmissionDiagnostic({
+    code: 512, httpStatus: 200, reason: 'API_ERROR',
+    diagnostic: { endpoint: '/api/cxy/comment/postComment', responseCode: 512,
+      httpStatus: 200, reason: 'API_ERROR', serverMessage: 'Rejected', requestId: 'request-512' },
+    result: { token: 'private-token', content: 'private-comment' }
+  }, { id: 'local-id', modelGroupId: 'model-id', url: 'https://www.crealitycloud.com/es/model-detail/test?token=private-token' }, 'text');
+  assert.equal(diagnostic.technical.api.requestId, 'request-512');
+  assert.equal(diagnostic.technical.api.serverMessage, 'Rejected');
+  assert.equal(diagnostic.technical.api.responseCode, 512);
+  assert.equal(diagnostic.technical.automaticReplay, false);
+  assert.equal(JSON.stringify(diagnostic.technical).includes('private-token'), false);
+  assert.equal(JSON.stringify(diagnostic.technical).includes('private-comment'), false);
+});
+
+test('el diagnóstico distingue ausencia de recompensa observable de consultas incompletas', () => {
+  const verification = pending();
+  const emptyHistory = { status: 'current', date: verification.date, transactions: [],
+    updatedAt: new Date(now.getTime() + 31 * 60000).toISOString(), historyComplete: false };
+  const later = new Date(now.getTime() + 31 * 60000);
+  const reward = evaluateCommentReward(verification, before, emptyHistory, later);
+  const diagnostic = commentVerificationDiagnostic(verification, reward);
+  assert.equal(reward.status, 'unverified');
+  assert.equal(diagnostic.technical.assessment, 'no-incentive-progress-or-new-comment-movement');
+  assert.equal(diagnostic.technical.incentive.doneAfter, 1);
+  assert.equal(diagnostic.technical.pointsHistory.historyComplete, false);
+  const incomplete = evaluateCommentReward(verification, null, null, later);
+  assert.equal(commentVerificationDiagnostic(verification, incomplete).technical.assessment, 'verification-data-incomplete');
+});
 import { assertCommentValidation } from '../src/apiCommentImage.js';
 
 const now = new Date('2026-12-02T10:00:00Z');

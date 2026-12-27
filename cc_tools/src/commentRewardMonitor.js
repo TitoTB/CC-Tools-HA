@@ -65,7 +65,10 @@ export async function checkPendingCommentRewards({
         await append({
           taskId: 'comments', source: 'verification', status: verification.published ? 'success' : 'failed',
           message: reward.status === 'credited' ? 'Comentario publicado. Recompensa verificada posteriormente por API.'
-            : verification.published ? terminal ? 'Comentario publicado. No se pudo verificar la recompensa tras el período de comprobación.' : 'Comentario publicado. Recompensa pendiente de verificación.'
+            : verification.published ? terminal
+              ? diagnostic.technical.assessment === 'no-incentive-progress-or-new-comment-movement'
+                ? diagnostic.message : 'Comentario publicado. No se pudo verificar la recompensa tras el período de comprobación.'
+              : 'Comentario publicado. Recompensa pendiente de verificación.'
               : 'No se pudo confirmar la publicación del comentario; no se repetirá automáticamente en este diseño.',
           finishedAt: now.toISOString(),
           details: {

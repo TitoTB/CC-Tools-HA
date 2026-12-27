@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.61
+
+- Conserva el diagnóstico depurado de los rechazos al publicar comentarios por API, incluido código, mensaje del servidor, endpoint e identificador de petición.
+- Detalla el incentivo antes y después, los movimientos de recompensa y la disponibilidad del historial en las verificaciones de comentarios. Distingue la ausencia de recompensa observable de una consulta incompleta, manteniendo los puntos sin verificar hasta disponer de evidencia.
+- Comprueba que los diagnósticos excluyen el contenido de los comentarios y los datos privados de la petición.
+
 ## 1.0.60
 
 - Permite abrir una programación existente desde el selector de impresoras y conserva los G-code seleccionados al actualizar la lista.

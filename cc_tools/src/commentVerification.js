@@ -91,16 +91,36 @@ export function pendingCommentVerification(designs, kind) {
 
 export function commentVerificationDiagnostic(verification, reward) {
   if (reward.status === 'credited') return null;
+  const noRewardObserved = reward.after?.found && reward.ledgerEvidence?.available
+    && reward.ledgerEvidence.newMovementCount === 0 && reward.after.done === reward.before?.done;
   return {
     code: verification.published ? reward.reason : 'COMMENT_PUBLICATION_UNCERTAIN',
     category: verification.published ? 'reward' : 'action', systemic: false,
     message: !verification.published ? 'La publicación no está confirmada. Se consultará el historial por API antes de repetirla.'
       : reward.status === 'pending' ? 'El comentario está publicado. La recompensa se comprobará de nuevo por API.'
-        : 'El comentario está publicado, pero no se pudo confirmar su recompensa dentro del plazo de comprobación.',
+        : noRewardObserved
+          ? 'El comentario está publicado. Durante la comprobación el incentivo no avanzó y no aparecieron nuevos movimientos de recompensa de comentarios.'
+          : 'El comentario está publicado, pero no se pudo confirmar su recompensa dentro del plazo de comprobación.',
     before: reward.before, after: reward.after,
     technical: {
       publicationId: verification.publicationId, published: verification.published,
       ledgerEvidence: reward.ledgerEvidence, rewardCheckError: reward.checkError || '',
+      incentive: {
+        foundBefore: reward.before?.found === true, foundAfter: reward.after?.found === true,
+        taskIdBefore: reward.before?.taskId || '', taskIdAfter: reward.after?.taskId || '',
+        doneBefore: reward.before?.done ?? null, doneAfter: reward.after?.done ?? null,
+        checkedBefore: reward.before?.checkedAt || '', checkedAfter: reward.after?.checkedAt || ''
+      },
+      pointsHistory: {
+        status: reward.after?.pointsSummary?.status || 'unavailable',
+        date: reward.after?.pointsSummary?.date || '',
+        checkedAt: reward.after?.pointsSummary?.updatedAt || '',
+        historyComplete: reward.after?.pointsSummary?.historyComplete === true
+      },
+      assessment: reward.status === 'pending' ? 'awaiting-reward'
+        : !reward.after?.found || !reward.ledgerEvidence?.available ? 'verification-data-incomplete'
+          : reward.ledgerEvidence.newMovementCount === 0 && reward.after.done === reward.before?.done
+            ? 'no-incentive-progress-or-new-comment-movement' : 'reward-attribution-unconfirmed',
       verificationWindowMinutes: COMMENT_REWARD_WAIT_MS / 60000
     }
   };
