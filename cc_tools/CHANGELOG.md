@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.63
+
+- Incorpora Made to Shine para los votos diarios a creadores y diseños del evento Creality Cloud Awards 2026, con candidatos al azar y respeto de los votos ya emitidos.
+- Programa la tarea por API y utiliza automáticamente hasta dos boletos diarios. Conserva los intentos antes de enviarlos y contrasta sus resultados para evitar duplicados ante una respuesta perdida.
+- Añade la tarjeta en primera posición con icono ranking-star, degradado rojo, contador de sorteos 0/2 y nieve decorativa que respeta la preferencia de reducir movimiento. El aviso de fin del evento usa el mismo rojo de la tarjeta.
+- Simplifica la configuración a horario y selección de creadores/diseños, con inicio predeterminado a las 08:00 y ocultación automática el 8 de enero. El módulo se incorpora desactivado y conserva los datos y horarios personalizados de las instalaciones existentes.
+- Incorpora registros de ejecución y notificaciones configurables por Telegram para el resultado de la tarea, sus errores y los premios del sorteo.
+
 ## 1.0.62
 
 - Distingue las paradas y eliminaciones manuales de seguimiento como «Cancelada manualmente». Migra los registros históricos identificables, los excluye de la tasa de errores y evita emitir eventos de fallo en Home Assistant por estas acciones voluntarias.

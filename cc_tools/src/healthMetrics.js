@@ -7,7 +7,8 @@ const TRACKED_TASKS = new Set([
   'comments',
   'modelBoosts',
   'modelLikes',
-  'modelCollections'
+  'modelCollections',
+  'madeToShine'
 ]);
 
 export function buildHealthMetrics(config, runs = [], now = new Date()) {

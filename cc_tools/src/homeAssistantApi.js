@@ -18,6 +18,7 @@ export const HOME_ASSISTANT_TASKS = Object.freeze({
 });
 
 const TASK_LABELS = Object.freeze({
+  madeToShine: 'Made to Shine',
   creality: 'Check-in diario',
   finishPrint: 'Enviar una impresión',
   modelDownloads: 'Descarga de diseños',

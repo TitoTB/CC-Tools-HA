@@ -1,3 +1,4 @@
+import { renderMadeToShine } from './madeToShineUi.js';
 const state = {
   config: null,
   scheduler: { running: false, runningTask: '' },
@@ -164,6 +165,9 @@ const fields = {
   notifyDesignError: $('#notify-design-error'),
   notifyModelLike: $('#notify-model-like'),
   notifyModelLikeError: $('#notify-model-like-error'),
+  notifyMadeToShine: $('#notify-made-to-shine'),
+  notifyMadeToShineError: $('#notify-made-to-shine-error'),
+  notifyMadeToShinePrize: $('#notify-made-to-shine-prize'),
   notifyModelCollection: $('#notify-model-collection'),
   notifyModelCollectionError: $('#notify-model-collection-error'),
   notifyFinishPrint: $('#notify-finish-print'),
@@ -1191,6 +1195,9 @@ async function saveConfig(options = {}) {
       notifyOnDesignError: fields.notifyDesignError.checked,
       notifyOnModelLike: fields.notifyModelLike.checked,
       notifyOnModelLikeError: fields.notifyModelLikeError.checked,
+      notifyOnMadeToShine: fields.notifyMadeToShine.checked,
+      notifyOnMadeToShineError: fields.notifyMadeToShineError.checked,
+      notifyOnMadeToShinePrize: fields.notifyMadeToShinePrize.checked,
       notifyOnModelCollection: fields.notifyModelCollection.checked,
       notifyOnModelCollectionError: fields.notifyModelCollectionError.checked,
       notifyOnFinishPrint: fields.notifyFinishPrint.checked,
@@ -1230,6 +1237,7 @@ async function refresh() {
   state.dailyCounters = result.dailyCounters || {};
   state.healthMetrics = result.healthMetrics || {};
   state.latestRuns = result.latestRuns || [];
+  state.madeToShine = result.madeToShine || {};
   if (state.logs.page === 1) state.logs.items = state.latestRuns;
   render();
   setFavoriteRefreshButtonLoading(state.favoriteProfilesRefreshRunning);
@@ -2453,6 +2461,7 @@ function scheduleTaskTypeText(taskId, fallback = 'Tarea') {
     comments: 'Comentarios',
     modelBoosts: 'Impulsar diseños',
     modelLikes: 'Dar me gusta',
+    madeToShine: 'Made to Shine',
     modelCollections: 'Añadir a la colección'
   })[taskId] || fallback || 'Tarea';
 }
@@ -2663,6 +2672,7 @@ function showSettingsTab(tab) {
 }
 
 function render() {
+  renderMadeToShine(state.config, state.madeToShine, { api, refresh });
   const checkin = state.config.tasks.creality;
   const finishPrint = state.config.tasks.finishPrint;
   const models = state.config.tasks.modelDownloads;
@@ -2741,6 +2751,9 @@ function render() {
   fields.notifyDesignError.checked = state.config.telegram.notifyOnDesignError !== false;
   fields.notifyModelLike.checked = state.config.telegram.notifyOnModelLike !== false;
   fields.notifyModelLikeError.checked = state.config.telegram.notifyOnModelLikeError !== false;
+  fields.notifyMadeToShine.checked = state.config.telegram.notifyOnMadeToShine !== false;
+  fields.notifyMadeToShineError.checked = state.config.telegram.notifyOnMadeToShineError !== false;
+  fields.notifyMadeToShinePrize.checked = state.config.telegram.notifyOnMadeToShinePrize !== false;
   fields.notifyModelCollection.checked = state.config.telegram.notifyOnModelCollection !== false;
   fields.notifyModelCollectionError.checked = state.config.telegram.notifyOnModelCollectionError !== false;
   fields.notifyFinishPrint.checked = state.config.telegram.notifyOnFinishPrint !== false;
@@ -2811,6 +2824,8 @@ function notificationSuccessFields() {
     fields.notifySuccess,
     fields.notifyDesignDownload,
     fields.notifyModelLike,
+    fields.notifyMadeToShine,
+    fields.notifyMadeToShinePrize,
     fields.notifyModelCollection,
     fields.notifyFinishPrint,
     fields.notifyComment,
@@ -2825,6 +2840,7 @@ function notificationErrorFields() {
     fields.notifyError,
     fields.notifyDesignError,
     fields.notifyModelLikeError,
+    fields.notifyMadeToShineError,
     fields.notifyModelCollectionError,
     fields.notifyFinishPrintError,
     fields.notifyCommentError,
@@ -3424,7 +3440,7 @@ function renderRuns() {
 function renderRunIndicators(run) {
   const details = run.details || {};
   const channel = details.execution?.label || 'Desconocido';
-  const executed = details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.publicationConfirmed || details.commented?.length || details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
+  const executed = typeof details.actionExecuted === 'boolean' ? (details.actionExecuted ? 'Sí' : 'No') : details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.publicationConfirmed || details.commented?.length || details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
     ? 'Sí' : run.status === 'skipped' ? 'No' : 'No confirmado';
   const statuses = [details.rewardVerification?.status, ...(details.downloaded || []).map((item) => item.rewardStatus || item.rewardVerification?.status), ...(details.acted || []).map((item) => item.rewardVerification?.status)].filter(Boolean);
   const reward = statuses.includes('credited') ? 'Sí' : statuses.includes('pending') ? 'Pendiente' : statuses.includes('not_credited') ? 'No' : 'No verificado';
@@ -3987,6 +4003,7 @@ function taskLabel(taskId) {
     comments: 'Comentarios',
     modelBoosts: 'Impulsar diseños',
     modelLikes: 'Dar me gusta',
+    madeToShine: 'Made to Shine',
     modelCollections: 'Añadir a la colección',
     favoriteProfiles: 'Perfiles favoritos',
     shopRedemption: 'Canje de objetivo'

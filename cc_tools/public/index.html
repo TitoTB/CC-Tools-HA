@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CC Tools</title>
     <link rel="icon" type="image/png" href="/assets/app-icon.png">
-    <link rel="stylesheet" href="/assets/styles.css?v=1.0.62">
+    <link rel="stylesheet" href="/assets/styles.css?v=1.0.63">
   </head>
   <body>
     <header class="topbar">
@@ -422,6 +422,19 @@
                   <input id="notify-model-boost-error" type="checkbox">
                   <span>Cuando falle "Impulsar diseños"</span>
                 </label>
+                <label class="check-option">
+                  <input id="notify-made-to-shine" type="checkbox">
+                  <span>Cuando se complete «Made to Shine»</span>
+                </label>
+                <label class="check-option">
+                  <input id="notify-made-to-shine-error" type="checkbox">
+                  <span>Cuando falle «Made to Shine»</span>
+                </label>
+                <label class="check-option">
+                  <input id="notify-made-to-shine-prize" type="checkbox">
+                  <span>Cuando haya un premio en Made to Shine</span>
+                </label>
+                <span class="notification-option-placeholder" aria-hidden="true"></span>
                 <label class="check-option">
                   <input id="notify-shop-redemption" type="checkbox">
                   <span>Cuando se canjee el objetivo de puntos</span>
@@ -1066,6 +1079,6 @@
     </div>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="/assets/app.js?v=1.0.62" type="module"></script>
+    <script src="/assets/app.js?v=1.0.63" type="module"></script>
   </body>
 </html>

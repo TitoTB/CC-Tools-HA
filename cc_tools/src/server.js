@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { readShineState } from './storage.js';
+import { nextShineRun } from './madeToShinePlan.js';
 import express from 'express';
 import path from 'path';
 import fs from 'fs/promises';
@@ -121,6 +123,11 @@ app.get('/api/status', async (req, res) => {
     await writeConfig(config);
   }
   const runs = await readRuns();
+  let madeToShine = {};
+  if (config.crealityProfile?.userId) {
+    try { madeToShine = await readShineState(config.crealityProfile.userId); }
+    catch { madeToShine = { error: 'No se pudo leer el historial protegido de Made to Shine. Revisa el almacenamiento antes de ejecutar.' }; }
+  }
   res.json({
     ok: true,
     scheduler: schedulerState(),
@@ -131,7 +138,8 @@ app.get('/api/status', async (req, res) => {
     nextExecutions: buildNextExecutions(config, runs),
     dailyCounters: buildDailyCounters(config, runs),
     healthMetrics: buildHealthMetrics(config, runs),
-    latestRuns: runs.slice(0, 20)
+    latestRuns: runs.slice(0, 20),
+    madeToShine
   });
 });
 
@@ -874,6 +882,9 @@ app.patch('/api/config', async (req, res) => {
     config.telegram.notifyOnCommentError = input.telegram.notifyOnCommentError !== false;
     config.telegram.notifyOnModelBoost = input.telegram.notifyOnModelBoost !== false;
     config.telegram.notifyOnModelBoostError = input.telegram.notifyOnModelBoostError !== false;
+    for (const key of ['notifyOnMadeToShine', 'notifyOnMadeToShineError', 'notifyOnMadeToShinePrize']) {
+      if (typeof input.telegram[key] === 'boolean') config.telegram[key] = input.telegram[key];
+    }
     config.telegram.notifyOnShopRedemption = input.telegram.notifyOnShopRedemption !== false;
     config.telegram.notifyOnShopRedemptionError = input.telegram.notifyOnShopRedemptionError !== false;
     config.telegram.notifyOnShopOrderShipped = input.telegram.notifyOnShopOrderShipped !== false;
@@ -1023,6 +1034,24 @@ app.patch('/api/config', async (req, res) => {
     task.nextRunAt = task.enabled ? scheduleNextRun(task) : '';
   }
 
+  if (input.madeToShine) {
+    const task = config.tasks.madeToShine, inputTask = input.madeToShine;
+    task.enabled = inputTask.enabled === true;
+    task.windowStart = validClock(inputTask.windowStart, task.windowStart);
+    task.windowEnd = validClock(inputTask.windowEnd, task.windowEnd);
+    for (const key of ['creators', 'models']) {
+      if (typeof inputTask[key] === 'boolean') {
+        if (inputTask[key] !== task[key]) task.doneDay = '';
+        task[key] = inputTask[key];
+      }
+    }
+    task.autoDraw = true;
+    task.hideWhenEnded = true;
+    task.dailyLimit = 2;
+    task.timezone = config.timezone || 'Europe/Madrid';
+    task.nextRunAt = nextShineRun(task);
+  }
+
   if (input.modelDownloads) {
     config.tasks.modelDownloads.enabled = Boolean(input.modelDownloads.enabled);
     config.tasks.modelDownloads.windowStart = validClock(input.modelDownloads.windowStart, '08:00');
@@ -1089,6 +1118,16 @@ app.patch('/api/config', async (req, res) => {
     config: sanitizeConfig(config),
     nextExecutions: buildNextExecutions(config, runs)
   });
+});
+
+app.post('/api/tasks/made-to-shine/:action', async (req, res) => {
+  if (!['run', 'inspect'].includes(req.params.action)) return res.status(404).json({ ok: false });
+  try {
+    const result = await runTaskNow('madeToShine', 'manual', { inspect: req.params.action === 'inspect' });
+    res.json({ ok: true, result });
+  } catch (error) {
+    res.status(409).json({ ok: false, error: error.message });
+  }
 });
 
 app.post('/api/telegram/test', async (req, res) => {
@@ -1605,6 +1644,9 @@ function buildSchedulePreview(config, runs = []) {
 
   addSingleScheduleItem(items, config.tasks.modelLikes, 'modelLikes', 'Dar me gusta', runs, countActedDesigns);
   addSingleScheduleItem(items, config.tasks.modelCollections, 'modelCollections', 'Añadir a la colección', runs, countActedDesigns);
+  const shine = config.tasks.madeToShine;
+  if (shine?.enabled && shine.nextRunAt) items.push({ taskId: 'madeToShine', label: 'Made to Shine',
+    detail: 'Votos y sorteo · ronda UTC+8', runAt: shine.nextRunAt, status: 'pending' });
   return applyPreviewAutomationGap(items
     .filter((item) => item.runAt)
     .sort((left, right) => new Date(left.runAt).getTime() - new Date(right.runAt).getTime()));
@@ -1860,6 +1902,8 @@ function isValidTimezone(value) {
 }
 
 async function rebuildSchedulesForTimezone(config) {
+  config.tasks.madeToShine.timezone = config.timezone || 'Europe/Madrid';
+  config.tasks.madeToShine.nextRunAt = nextShineRun(config.tasks.madeToShine);
   const runs = await readRuns();
   const checkin = config.tasks.creality;
   checkin.nextRunAt = checkin.enabled ? scheduleNextRun(checkin) : '';

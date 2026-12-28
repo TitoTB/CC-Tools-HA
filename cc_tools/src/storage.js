@@ -23,6 +23,7 @@ const CONFIG_BASELINE = Symbol('configBaseline');
 let configQueue = Promise.resolve();
 let runsQueue = Promise.resolve();
 let designsQueue = Promise.resolve();
+let shineQueue = Promise.resolve();
 let configBackupReady = false;
 
 const DEFAULT_CONFIG = {
@@ -94,11 +95,21 @@ const DEFAULT_CONFIG = {
     notifyOnCommentError: true,
     notifyOnModelBoost: true,
     notifyOnModelBoostError: true,
+    notifyOnMadeToShine: true,
+    notifyOnMadeToShineError: true,
+    notifyOnMadeToShinePrize: true,
     notifyOnShopRedemption: true,
     notifyOnShopRedemptionError: true,
     notifyOnShopOrderShipped: true
   },
   tasks: {
+    madeToShine: {
+      settingsVersion: 2,
+      enabled: false, windowStart: '08:00', windowEnd: '22:00', timezone: 'Europe/Madrid',
+      creators: true, models: true, autoDraw: true, hideWhenEnded: true,
+      nextRunAt: '', lastRunAt: '', lastStatus: 'never', lastMessage: '', dailyLimit: 2,
+      doneDay: '', attemptDay: '', attempts: 0, retryAt: 0
+    },
     creality: {
       enabled: false,
       windowStart: '08:00',
@@ -867,6 +878,14 @@ export async function setDesignActionCompleted(designId, actionKey, completed) {
 
 function normalizeStoredConfig(stored) {
   const config = mergeConfig(DEFAULT_CONFIG, stored);
+  if (!stored.tasks?.madeToShine?.settingsVersion && config.tasks.madeToShine.windowStart === '18:00') {
+    config.tasks.madeToShine.windowStart = '08:00';
+  }
+  config.tasks.madeToShine.settingsVersion = 2;
+  if (config.tasks.madeToShine.autoDraw === false) config.tasks.madeToShine.doneDay = '';
+  config.tasks.madeToShine.autoDraw = true;
+  config.tasks.madeToShine.hideWhenEnded = true;
+  config.tasks.madeToShine.dailyLimit = 2;
   delete config.auth;
   const storedDownloadTask = config.tasks.modelDownloads;
   config.tasks.modelDownloads = Object.fromEntries(
@@ -906,6 +925,34 @@ async function readJsonObject(filePath) {
     throw new SyntaxError(`${path.basename(filePath)} no contiene un objeto JSON.`);
   }
   return parsed;
+}
+
+export async function readShineState(userId) {
+  await shineQueue;
+  try {
+    const data = await readJsonObject(path.join(DATA_DIR, 'made-to-shine.json'));
+    return structuredClone(data.accounts?.[String(userId)] || {});
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error; // Corrupted mutation history must never silently become an empty history.
+  }
+}
+
+export function writeShineState(userId, state) {
+  const snapshot = structuredClone(state);
+  const pending = shineQueue.then(async () => {
+    const file = path.join(DATA_DIR, 'made-to-shine.json');
+    let data;
+    try { data = await readJsonObject(file); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      data = { accounts: {} };
+    }
+    data.accounts ||= {};
+    data.accounts[String(userId)] = snapshot;
+    await writeJsonAtomic(file, data);
+  });
+  shineQueue = pending.catch(() => {});
+  return pending;
 }
 
 async function readJsonArray(filePath) {

@@ -34,6 +34,8 @@ import {
 } from './sessionHealth.js';
 import { attemptAutomaticSessionRecovery, sessionClosedNotification } from './sessionRecovery.js';
 import { ensureTaskApiSession } from './taskSession.js';
+import { runMadeToShine } from './madeToShine.js';
+import { nextShineRun, shineDay, SHINE_END } from './madeToShinePlan.js';
 
 const TASK_IDS = [
   'creality',
@@ -42,7 +44,8 @@ const TASK_IDS = [
   'comments',
   'modelBoosts',
   'modelLikes',
-  'modelCollections'
+  'modelCollections',
+  'madeToShine'
 ];
 const MIN_AUTOMATION_GAP_MINUTES = 10;
 const SILENT_RETRY_MINUTES = 10;
@@ -474,6 +477,14 @@ async function tick() {
   for (const taskId of TASK_IDS) {
     const task = config.tasks[taskId];
     if (!task?.enabled) continue;
+    if (taskId === 'madeToShine' && task.accountId !== config.crealityProfile?.userId) {
+      task.accountId = config.crealityProfile?.userId || '';
+      task.doneDay = ''; task.attemptDay = ''; task.attempts = 0; task.retryAt = 0;
+      task.nextRunAt = nextShineRun(task); await writeConfig(config);
+    }
+    if (taskId === 'madeToShine' && Date.now() >= Math.min(Number(task.eventEnd) || SHINE_END, SHINE_END)) {
+      task.enabled = false; task.nextRunAt = ''; await writeConfig(config); continue;
+    }
 
     if (taskId === 'modelDownloads' && ensureDownloadPlan(task, runs, new Date())) {
       await writeConfig(config);
@@ -489,7 +500,7 @@ async function tick() {
       if (taskId === 'modelDownloads' || taskId === 'finishPrint' || taskId === 'comments') {
         continue;
       } else {
-        task.nextRunAt = scheduleNextRun(task);
+        task.nextRunAt = taskId === 'madeToShine' ? nextShineRun(task) : scheduleNextRun(task);
       }
       await writeConfig(config);
       continue;
@@ -718,6 +729,23 @@ async function redeemScheduledShopGoal(config, now = new Date()) {
 }
 
 export function updateNextRunAfterExecution(taskConfig, taskId, source, result, now = new Date()) {
+  if (taskId === 'madeToShine') {
+    if (result.details?.accountId && taskConfig.accountId !== result.details.accountId) {
+      taskConfig.accountId = result.details.accountId;
+      taskConfig.doneDay = ''; taskConfig.attemptDay = ''; taskConfig.attempts = 0; taskConfig.retryAt = 0;
+    }
+    if (result.details?.eventEnd) taskConfig.eventEnd = result.details.eventEnd;
+    if (result.details?.eventEnded) taskConfig.enabled = false;
+    if (!result.details?.inspect) {
+      const round = result.details?.round || shineDay(now.getTime());
+      taskConfig.attempts = taskConfig.attemptDay === round ? Number(taskConfig.attempts || 0) + 1 : 1;
+      taskConfig.attemptDay = round;
+      if (result.details?.complete || result.details?.blocked) taskConfig.doneDay = round;
+      taskConfig.retryAt = now.getTime() + 10 * 60000;
+    }
+    taskConfig.nextRunAt = nextShineRun(taskConfig, now);
+    return;
+  }
   if (taskId === 'modelDownloads') {
     if (source === 'schedule') {
       advanceDownloadPlan(taskConfig);
@@ -936,6 +964,7 @@ async function appendExecutionError(taskId, source, startedAt, error, options = 
 
 function taskDisplayName(taskId) {
   return ({
+    madeToShine: 'Made to Shine',
     creality: 'Check-in diario',
     finishPrint: 'Enviar una impresión',
     modelDownloads: 'Descarga de diseños',
@@ -1175,6 +1204,7 @@ export function delayPendingTaskPlan(taskConfig, taskId, delayedRunAt) {
 
 function executeTask(taskId, taskConfig, options, config) {
   const ownershipOptions = { ...options, ownUserId: config.crealityProfile?.userId || '' };
+  if (taskId === 'madeToShine') return runMadeToShine(taskConfig, ownershipOptions);
   if (taskId === 'creality') return runCrealityCheckin({ ...options, timezone: taskConfig.timezone });
   const browserResult = async (promise) => {
     const result = await promise;
@@ -1260,6 +1290,18 @@ async function notifyTaskResult(config, taskId, status, result, healthEvent = {}
     }
   }
 
+  if (taskId === 'madeToShine') {
+    if (result.details?.inspect || !config.telegram.enabled) return;
+    const enabled = status === 'success' ? config.telegram.notifyOnMadeToShine !== false : config.telegram.notifyOnMadeToShineError !== false;
+    if (enabled) await sendTelegram(config, `${status === 'success' ? '✅' : '⚠️'} CC Tools: Made to Shine\n${result.message}`)
+      .catch(error => console.error('[telegram]', error.message));
+    for (const draw of result.details?.prizes || []) {
+      if (config.telegram.notifyOnMadeToShinePrize !== false && draw.prize !== 'Sin premio') {
+        await sendTelegram(config, `🎁 CC Tools: Sorteo Made to Shine\n${draw.prize}`).catch(error => console.error('[telegram]', error.message));
+      }
+    }
+    return;
+  }
   if (taskId === 'modelBoosts') {
     const design = result.details?.boosted?.[0] || result.details?.acted?.[0];
     const failures = result.details?.failures || [];
