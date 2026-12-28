@@ -13,6 +13,14 @@ CC Tools es una herramienta diseñada, en conjunto con [esta integración](https
 - Programar notificaciones de Telegram que te avisen de los eventos importantes.
 - Exponer ciertas entidades en Home Assistant, para usarlas en tus notificaciones, paneles y automatizaciones.
 
+## Made to Shine
+
+La tarjeta Made to Shine permite programar los votos del evento Creality Cloud Awards 2026 a creadores y diseños. Elige candidatos al azar en cada ronda, respeta los votos ya realizados y participa automáticamente en los sorteos disponibles, con un máximo de dos al día. El contador muestra 0/2, 1/2 o 2/2 sorteos.
+
+Se incorpora desactivada. Activa su interruptor y configura el horario y los grupos de votación. La ventana inicial es 08:00–22:00, en la zona horaria configurada. La ronda y la caducidad de boletos siguen UTC+8. La tarjeta se oculta el 8 de enero de 2027 en la zona configurada; las acciones se detienen cuando Creality cierra el evento.
+
+La tarea usa API-first, registra el canal y el resultado, y permite recibir avisos de ejecución, error y premio en Ajustes > Notificaciones. Los intentos se guardan por cuenta antes del envío para evitar repetir votos o sorteos cuyo resultado haya quedado sin confirmar. Un boleto o un premio de almacenamiento no se presenta como puntos acreditados.
+
 ## Instalación
 
 Desde **1.0.49**, CC Tools intenta primero las llamadas directas a la API de Creality Cloud. Mantiene el navegador como respaldo y para el primer inicio de sesión o verificaciones que requieran intervención. Cada ejecución muestra el canal utilizado, si se realizó la acción y si se confirmó su recompensa.

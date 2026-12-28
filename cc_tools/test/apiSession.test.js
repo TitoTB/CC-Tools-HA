@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rememberApiSession, clearApiSession, apiPost } from '../src/apiSession.js';
+import { rememberApiSession, clearApiSession, apiPost, apiGet } from '../src/apiSession.js';
 
 test('sesión API: filtra cabeceras, invalida credenciales y no reintenta mutaciones', async () => {
   const originalFetch = globalThis.fetch;
@@ -27,4 +27,29 @@ test('sesión API: filtra cabeceras, invalida credenciales y no reintenta mutaci
     globalThis.fetch = originalFetch;
     clearApiSession();
   }
+});
+
+test('Made to Shine transport follows HAR hosts/client headers without forwarding credentials to other hosts', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    rememberApiSession({ __cxy_token_: 'test-only', __cxy_uid_: 'owner', __cxy_app_id_: 'old-client' });
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return { ok: true, status: 200, json: async () => ({ code: 0, result: 1 }) };
+    };
+    await apiPost('/api/rest/lottery/annualGala/vote/submit', { year: 2026 });
+    await apiGet('https://www.crealitycloud.com/api/rest/lottery/annualGala/info', { year: 2026 });
+    await apiGet('https://share.crealitycloud.com/api/rest/lottery/tLottery/lottery', { id: 178 });
+    assert.deepEqual(calls.map(c => c.url.hostname), ['www.crealitycloud.com', 'www.crealitycloud.com', 'share.crealitycloud.com']);
+    for (const call of calls) assert.equal(call.options.redirect, 'error');
+    assert.equal(calls[0].options.headers.__cxy_platform_, '2');
+    assert.equal(calls[1].options.headers.__cxy_app_id_, 'cxy-gen2');
+    assert.equal(calls[2].options.headers.__cxy_app_id_, 'creality_model');
+    assert.equal(calls[2].options.headers.__cxy_platform_, '4');
+    assert.equal(calls[2].options.headers.__lottery_ch_, '1');
+    assert.equal((await apiGet('https://share.crealitycloud.com/api/rest/lottery/tLottery/getMyLotteryTimes', { lotteryId: 178 })).diagnostic.serviceHost, 'share.crealitycloud.com');
+    await assert.rejects(apiGet('https://example.com/api/leak'));
+    assert.equal(calls.length, 4);
+  } finally { globalThis.fetch = originalFetch; clearApiSession(); }
 });

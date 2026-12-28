@@ -10,6 +10,42 @@ process.env.CCTOOLS_DATA_DIR = temporaryDataDir;
 
 const storage = await import(`../src/storage.js?storage-test=${Date.now()}`);
 
+test('Made to Shine migrates the old defaults while preserving custom hours and account settings', async () => {
+  const config = await storage.readConfig();
+  assert.equal(config.tasks.madeToShine.windowStart, '08:00');
+  const legacy = structuredClone(config);
+  legacy.tasks.madeToShine = { ...legacy.tasks.madeToShine, windowStart: '18:00', autoDraw: false,
+    hideWhenEnded: false, dailyLimit: 1, doneDay: '2026-12-28' };
+  delete legacy.tasks.madeToShine.settingsVersion;
+  await fs.writeFile(path.join(temporaryDataDir, 'config.json'), JSON.stringify(legacy));
+  const migrated = await storage.readConfig();
+  assert.equal(migrated.tasks.madeToShine.windowStart, '08:00');
+  assert.equal(migrated.tasks.madeToShine.autoDraw, true);
+  assert.equal(migrated.tasks.madeToShine.hideWhenEnded, true);
+  assert.equal(migrated.tasks.madeToShine.dailyLimit, 2);
+  assert.equal(migrated.tasks.madeToShine.doneDay, '');
+  assert.equal(migrated.timezone, config.timezone);
+  assert.deepEqual(migrated.crealityProfile, config.crealityProfile);
+  migrated.tasks.madeToShine.windowStart = '09:30';
+  await storage.writeConfig(migrated);
+  assert.equal((await storage.readConfig()).tasks.madeToShine.windowStart, '09:30');
+});
+
+test('Made to Shine persists mutation checkpoints per account and fails closed on corruption', async () => {
+  await Promise.all([
+    storage.writeShineState('owner-one', { round: { date: '2026-12-23', pendingDraw: { before: 1 } } }),
+    storage.writeShineState('owner-two', { round: { date: '2026-12-24', sent: { nomination: 'award' } } })
+  ]);
+  assert.equal((await storage.readShineState('owner-one')).round.pendingDraw.before, 1);
+  assert.equal((await storage.readShineState('owner-two')).round.sent.nomination, 'award');
+  assert.deepEqual(await storage.readShineState('unknown-owner'), {});
+  const filename = path.join(temporaryDataDir, 'made-to-shine.json');
+  await fs.writeFile(filename, '{invalid');
+  await assert.rejects(storage.readShineState('owner-one'), SyntaxError);
+  await assert.rejects(storage.writeShineState('owner-one', {}), SyntaxError);
+  await fs.unlink(filename);
+});
+
 after(async () => {
   if (previousDataDir === undefined) delete process.env.CCTOOLS_DATA_DIR;
   else process.env.CCTOOLS_DATA_DIR = previousDataDir;

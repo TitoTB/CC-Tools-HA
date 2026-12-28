@@ -20,7 +20,8 @@ export function apiSessionState() { return { available: Boolean(headers), userId
 
 export async function apiPost(path, body = {}, { signal } = {}) {
   const webCheckin = webCheckinPaths.has(path);
-  const endpoint = `${webCheckin ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com'}${path}`;
+  const gala = path.startsWith('/api/rest/lottery/annualGala/');
+  const endpoint = `${webCheckin || gala ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com'}${path}`;
   if (!headers) return { ok: false, reason: 'NO_SESSION', diagnostic: buildApiDiagnostic({ endpoint, reason: 'NO_SESSION' }) };
   const sessionHeaders = headers;
   let stage = 'request';
@@ -29,8 +30,9 @@ export async function apiPost(path, body = {}, { signal } = {}) {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { ...sessionHeaders, __cxy_requestid_: crypto.randomUUID(), 'content-type': 'application/json; charset=utf-8',
+        ...(gala ? { __cxy_app_id_: 'cxy-gen2', __cxy_app_ver_: '7.3.28', __cxy_platform_: '2' } : {}),
         ...(webCheckin ? { origin: 'https://www.crealitycloud.com' } : {}) },
-      ...(webCheckin ? { redirect: 'error' } : {}),
+      ...(webCheckin || gala ? { redirect: 'error' } : {}),
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
     });
@@ -48,18 +50,25 @@ export async function apiPost(path, body = {}, { signal } = {}) {
   }
 }
 
-export async function apiGet(path, params = {}) {
+export async function apiGet(path, params = {}, { signal } = {}) {
   if (!headers) return { ok: false, reason: 'NO_SESSION', diagnostic: buildApiDiagnostic({ endpoint: path, method: 'GET', reason: 'NO_SESSION' }) };
   const sessionHeaders = headers;
   let stage = 'request';
   let httpStatus = null;
   const url = new URL(path, 'https://api.crealitycloud.com');
+  if (!['https://api.crealitycloud.com', 'https://www.crealitycloud.com', 'https://share.crealitycloud.com'].includes(url.origin)
+    || url.username || url.password) throw new Error('Servidor API no permitido.');
+  const gala = url.pathname.startsWith('/api/rest/lottery/annualGala/');
+  const eventLottery = url.origin === 'https://share.crealitycloud.com' && url.pathname.startsWith('/api/rest/lottery/tLottery/');
   for (const [key, value] of Object.entries(params)) if (value !== '' && value !== null && value !== undefined) url.searchParams.set(key, String(value));
   try {
     const response = await fetch(url, {
       method: 'GET',
-      headers: { ...sessionHeaders, __cxy_platform_: '4', __lottery_ch_: '1', __cxy_requestid_: crypto.randomUUID() },
-      signal: AbortSignal.timeout(15000)
+      headers: { ...sessionHeaders, __cxy_platform_: '4', __lottery_ch_: '1', __cxy_requestid_: crypto.randomUUID(),
+        ...(gala ? { __cxy_app_id_: 'cxy-gen2', __cxy_app_ver_: '7.3.28', __cxy_platform_: '2' } : {}),
+        ...(eventLottery ? { __cxy_app_id_: 'creality_model' } : {}) },
+      ...(gala || eventLottery ? { redirect: 'error' } : {}),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
     });
     httpStatus = response.status;
     stage = 'response-json';
