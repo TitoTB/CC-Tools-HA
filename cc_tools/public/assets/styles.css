@@ -4727,7 +4727,7 @@ textarea {
 #shine-card .tool-title-icon { fill: url(#shine-ranking-gradient); }
 #shine-card #shine-summary b { color: var(--accent); }
 #shine-card .corner-config, #shine-card .switch input:checked + span,
-#shine-modal button:not(.secondary), #shine-settings-open { background: var(--shine-gradient, linear-gradient(135deg, #ff8590, #ef4359, #ad1734)); }
+#shine-modal button:not(.secondary) { background: var(--shine-gradient, linear-gradient(135deg, #ff8590, #ef4359, #ad1734)); }
 #shine-card .daily-badge { border-color: rgba(239, 67, 89, .6); }
 #shine-card .daily-badge.is-complete { background: var(--shine-gradient); color: #fff; }
 #shine-modal .eyebrow { color: #ff8590; }

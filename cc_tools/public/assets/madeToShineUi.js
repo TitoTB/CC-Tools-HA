@@ -12,7 +12,6 @@ export function renderMadeToShine(config, data, services) {
   const ended = cached.ended || Date.now() >= Math.min(current.eventEnd || Infinity, Date.parse('2027-01-07T15:59:59Z'));
   const hidden = shineCardHidden(Date.now(), current.timezone || config.timezone);
   $('shine-card').hidden = hidden;
-  if ($('shine-settings-open')) $('shine-settings-open').hidden = hidden;
   if (hidden) $('shine-modal').hidden = true;
   $('shine-enabled').checked = current.enabled;
   $('shine-last').textContent = current.lastRunAt ? new Date(current.lastRunAt).toLocaleString() : '—';
@@ -108,11 +107,6 @@ function mount(services) {
   if (scheduleIcon) $('shine-save').prepend(scheduleIcon.cloneNode(true));
   const runIcon = $('shine-card').querySelector('.tool-title-icon').cloneNode(true);
   runIcon.querySelector('defs').remove(); $('shine-run').prepend(runIcon);
-  const settings = document.querySelector('#tab-notifications');
-  if (settings) {
-    const button = document.createElement('button'); button.id = 'shine-settings-open'; button.type = 'button'; button.className = 'secondary';
-    button.textContent = 'Configurar Made to Shine'; button.addEventListener('click', open); settings.append(button);
-  }
   $('shine-open').addEventListener('click', open);
   $('shine-close').addEventListener('click', () => { $('shine-modal').hidden = true; $('shine-open').focus(); });
   $('shine-modal').addEventListener('click', e => { if (e.target === $('shine-modal')) $('shine-close').click(); });

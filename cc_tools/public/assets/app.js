@@ -167,7 +167,6 @@ const fields = {
   notifyModelLikeError: $('#notify-model-like-error'),
   notifyMadeToShine: $('#notify-made-to-shine'),
   notifyMadeToShineError: $('#notify-made-to-shine-error'),
-  notifyMadeToShinePrize: $('#notify-made-to-shine-prize'),
   notifyModelCollection: $('#notify-model-collection'),
   notifyModelCollectionError: $('#notify-model-collection-error'),
   notifyFinishPrint: $('#notify-finish-print'),
@@ -1197,7 +1196,6 @@ async function saveConfig(options = {}) {
       notifyOnModelLikeError: fields.notifyModelLikeError.checked,
       notifyOnMadeToShine: fields.notifyMadeToShine.checked,
       notifyOnMadeToShineError: fields.notifyMadeToShineError.checked,
-      notifyOnMadeToShinePrize: fields.notifyMadeToShinePrize.checked,
       notifyOnModelCollection: fields.notifyModelCollection.checked,
       notifyOnModelCollectionError: fields.notifyModelCollectionError.checked,
       notifyOnFinishPrint: fields.notifyFinishPrint.checked,
@@ -2753,7 +2751,6 @@ function render() {
   fields.notifyModelLikeError.checked = state.config.telegram.notifyOnModelLikeError !== false;
   fields.notifyMadeToShine.checked = state.config.telegram.notifyOnMadeToShine !== false;
   fields.notifyMadeToShineError.checked = state.config.telegram.notifyOnMadeToShineError !== false;
-  fields.notifyMadeToShinePrize.checked = state.config.telegram.notifyOnMadeToShinePrize !== false;
   fields.notifyModelCollection.checked = state.config.telegram.notifyOnModelCollection !== false;
   fields.notifyModelCollectionError.checked = state.config.telegram.notifyOnModelCollectionError !== false;
   fields.notifyFinishPrint.checked = state.config.telegram.notifyOnFinishPrint !== false;
@@ -2825,7 +2822,6 @@ function notificationSuccessFields() {
     fields.notifyDesignDownload,
     fields.notifyModelLike,
     fields.notifyMadeToShine,
-    fields.notifyMadeToShinePrize,
     fields.notifyModelCollection,
     fields.notifyFinishPrint,
     fields.notifyComment,
