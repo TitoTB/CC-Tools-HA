@@ -4706,3 +4706,5 @@ textarea {
     justify-content: flex-end;
   }
 }
+
+.run-cancelled { border-left-color: var(--muted); }

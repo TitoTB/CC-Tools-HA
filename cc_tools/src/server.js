@@ -598,13 +598,13 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       const finishedAt = new Date().toISOString();
       task.pendingVerification = null;
       task.lastRunAt = finishedAt;
-      task.lastStatus = 'failed';
+      task.lastStatus = 'cancelled';
       task.lastMessage = `Proceso de impresión eliminado manualmente: ${pending.file?.name || pending.printId}.`;
       await writeConfig(latestConfig);
       await appendRun({
         taskId: 'finishPrint',
         source: 'manual',
-        status: 'failed',
+        status: 'cancelled',
         message: task.lastMessage,
         finishedAt,
         details: {
@@ -635,14 +635,14 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
     )) {
       config.tasks.finishPrint.pendingVerification = null;
       config.tasks.finishPrint.lastRunAt = new Date().toISOString();
-      config.tasks.finishPrint.lastStatus = 'failed';
+      config.tasks.finishPrint.lastStatus = 'cancelled';
       config.tasks.finishPrint.lastMessage = `Impresión detenida manualmente: ${pending.file?.name || result.printId || result.printerName}.`;
       releasedPending = true;
       await writeConfig(config);
       await appendRun({
         taskId: 'finishPrint',
         source: 'manual',
-        status: 'failed',
+        status: 'cancelled',
         message: config.tasks.finishPrint.lastMessage,
         finishedAt: config.tasks.finishPrint.lastRunAt,
         details: {
@@ -661,7 +661,7 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       await appendRun({
         taskId: 'finishPrint',
         source: 'manual',
-        status: 'failed',
+        status: 'cancelled',
         message: `Impresión detenida manualmente en ${result.printerName}.`,
         finishedAt: new Date().toISOString(),
         details: {

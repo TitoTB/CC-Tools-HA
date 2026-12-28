@@ -1,4 +1,5 @@
 import { normalizeFinishPrintProfiles } from './finishPrintProfiles.js';
+import { isManualPrintCancellation } from './printCancellation.js';
 import { countCreditedFinishPrintRun, isFinishPrintStartRun } from './finishPrintSelection.js';
 import { createHash } from 'node:crypto';
 import { crealitySessionState } from './sessionHealth.js';
@@ -202,7 +203,7 @@ function buildPrinterStates(task, runs, timezone) {
 }
 
 function homeAssistantEvent(run) {
-  if (!run?.id || run.status === 'skipped') return null;
+  if (!run?.id || ['skipped', 'cancelled'].includes(run.status) || isManualPrintCancellation(run)) return null;
   let type = '';
   if (run.taskId === 'shopOrders' && run.status === 'success') type = 'order_shipped';
   else if (run.taskId === 'shopRedemption' && run.status === 'success') type = 'shop_goal_redeemed';

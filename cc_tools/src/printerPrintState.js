@@ -61,6 +61,8 @@ export function reconcileConfirmedPrinterState(status, pending, record, { attrib
     record: record ? {
       printId: record.printId, gcodeId: record.gcodeId || '', deviceName: recordDevice || '',
       state: recordState, active: Boolean(record.active), completed: Boolean(record.completed), failed: Boolean(record.failed),
+      printError: record.printError ?? null, printErrorDetail: record.printErrorDetail || '',
+      completionConflict: Boolean(record.completionConflict), reconciledPrintError: Boolean(record.reconciledPrintError),
       printStartTime: number(record.printStartTime), printEndTime: number(record.printEndTime),
       startedAt: timestamp(record.printStartTime), endedAt: timestamp(record.printEndTime),
       completionEvidence: record.completionEvidence || null

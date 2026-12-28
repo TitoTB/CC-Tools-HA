@@ -3969,6 +3969,7 @@ function labelStatus(status) {
   return ({
     never: 'Sin ejecutar',
     success: 'Correcto',
+    cancelled: 'Cancelada manualmente',
     failed: 'Fallido',
     error: 'Error',
     skipped: 'Sin trabajo pendiente',

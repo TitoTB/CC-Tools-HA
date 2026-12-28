@@ -1,4 +1,5 @@
 import { verifyVirtualPrint } from './finishPrintExecution.js';
+import { printCompletionDiagnostic } from './printLifecycle.js';
 import { settleConfirmedPrintIntent } from './apiPrintIntents.js';
 import { buildPrintShuffleBag } from './finishPrintSelection.js';
 import { mergePointsState } from './pointsCounter.js';
@@ -167,6 +168,7 @@ export async function checkPendingFinishPrint() {
         printId: current.printId,
         printPhase: 'result',
         printRecord: result.printRecord,
+        incident: printCompletionDiagnostic(result.printRecord),
         rewardVerification: result.rewardVerification,
         execution: result.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: true },
         removedFromAutomaticSelection: !credited
@@ -286,7 +288,9 @@ async function finalizeFailedPrint(config, pending, result) {
   config.tasks.finishPrint.pendingVerification = null;
   config.tasks.finishPrint.lastRunAt = finishedAt;
   config.tasks.finishPrint.lastStatus = 'failed';
-  config.tasks.finishPrint.lastMessage = `La impresión ${file.name || 'G-code'} terminó en ${state.toLowerCase()}; se liberó el bloqueo.`;
+  config.tasks.finishPrint.lastMessage = result.printRecord?.completionConflict
+    ? `Finalización contradictoria de ${file.name || 'G-code'}: Creality indica finalizada y printErr=${result.printRecord.printError}. Se liberó el seguimiento; consulta el diagnóstico y la recompensa.`
+    : `La impresión ${file.name || 'G-code'} terminó en ${state.toLowerCase()}; se liberó el bloqueo.`;
   await writeConfig(config);
   await settleFinishedIntent(pending, result.printRecord);
   await appendRun({
@@ -302,6 +306,9 @@ async function finalizeFailedPrint(config, pending, result) {
       printId: pending.printId || '',
       printPhase: 'result',
       printRecord: result.printRecord,
+      execution: result.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: true },
+      rewardVerification: result.rewardVerification || { status: 'unverified' },
+      incident: printCompletionDiagnostic(result.printRecord),
       pendingDiagnostics: buildPendingDiagnostics(pending)
     }
   });
@@ -369,6 +376,8 @@ async function finalizeCompletedWithoutVerifiedReward(config, pending, result) {
       printId: pending.printId,
       printPhase: 'result',
       printRecord: result.printRecord,
+      execution: result.execution || { channel: 'api', label: 'API', fallbackUsed: false },
+      incident: printCompletionDiagnostic(result.printRecord),
       rewardVerification,
       verificationAttempts: Math.max(0, Number(pending.verificationAttempts) || 0)
     }

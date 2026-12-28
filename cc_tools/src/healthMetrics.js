@@ -1,3 +1,5 @@
+import { isManualPrintCancellation } from './printCancellation.js';
+
 const TRACKED_TASKS = new Set([
   'creality',
   'finishPrint',
@@ -15,6 +17,7 @@ export function buildHealthMetrics(config, runs = [], now = new Date()) {
     return TRACKED_TASKS.has(run.taskId)
       && Number.isFinite(timestamp)
       && timestamp >= cutoff
+      && run.status !== 'cancelled' && !isManualPrintCancellation(run)
       && run.status !== 'skipped';
   });
   const successes = relevant.filter(isSuccessfulRun).length;
@@ -49,6 +52,9 @@ export function buildHealthMetrics(config, runs = [], now = new Date()) {
 }
 
 export function classifyLatestExecution(run, delayThresholdMs = 5 * 60 * 1000) {
+  if (run?.status === 'cancelled' || isManualPrintCancellation(run)) {
+    return { status: 'cancelled', label: 'Cancelada manualmente', detail: run.finishedAt || run.createdAt || '' };
+  }
   if (!run) {
     return { status: 'none', label: 'Sin datos', detail: '' };
   }
