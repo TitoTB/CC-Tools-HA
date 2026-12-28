@@ -26,7 +26,8 @@ export function devicePrintObservation(detail = {}) {
 // A terminal event for this exact job, dated after its start, can settle a stale record.
 // This proves completion/cancellation only; it says nothing about reward credit.
 export function terminalPrintFromTelemetry(record, expected, observation) {
-  if (!record || record.completed || record.failed || !expected?.printId || !expected.deviceName) return record;
+  const conflictingCancellation = canReconcileCancellationFlag(record);
+  if (!record || record.completed || (record.failed && !conflictingCancellation) || !expected?.printId || !expected.deviceName) return record;
   if (record.printId !== expected.printId || observation?.printId !== expected.printId
     || observation.deviceName !== expected.deviceName
     || (record.diagnostics?.deviceName && record.diagnostics.deviceName !== expected.deviceName)
@@ -37,6 +38,9 @@ export function terminalPrintFromTelemetry(record, expected, observation) {
   const start = Math.max(recordStart || 0, Number.isFinite(submittedAt) ? submittedAt : 0);
   const stateAt = printTimeMs(observation.stateUpdatedAt);
   if (!start || !stateAt || stateAt < start) return record;
+  // An old state event must not override a newer contradictory completion record.
+  const end = printTimeMs(record.printEndTime);
+  if (conflictingCancellation && (!end || end < start || stateAt < end)) return record;
   const identityAt = printTimeMs(observation.printIdentityUpdatedAt);
   if (identityAt && stateAt < identityAt) return record;
   const completed = observation.state === 2;
@@ -47,15 +51,35 @@ export function terminalPrintFromTelemetry(record, expected, observation) {
     reportedRecordState: record.printState, verifiedAt: new Date().toISOString()
   };
   return { ...record, printState: observation.state, completed, failed: !completed, active: false, paused: false,
+    ...(conflictingCancellation ? { completionConflict: !completed, reconciledPrintError: completed } : {}),
     stateLabel: completed ? 'Finalizada' : observation.state === 4 ? 'Detenida' : 'Error', completionEvidence,
     diagnostics: { ...record.diagnostics, effectivePrintState: observation.state, completionEvidence } };
 }
 
 export async function readPrintLifecycle(record, expected, { post = apiPost } = {}) {
-  if (!expected?.deviceName || !record || record.completed || record.failed || record.printId !== expected.printId) return record;
+  if (!expected?.deviceName || !record || record.completed || (record.failed && !canReconcileCancellationFlag(record)) || record.printId !== expected.printId) return record;
   try {
     const response = await post('/api/rest/print/cluster/devices/getDeviceDetail', { dn: expected.deviceName });
     if (!response.ok || !Array.isArray(response.result?.iotAttr)) return record;
     return terminalPrintFromTelemetry(record, expected, devicePrintObservation(response.result));
   } catch { return record; }
+}
+
+function canReconcileCancellationFlag(record) {
+  return record?.completionConflict === true && record.printState === 2 && record.printError === 1 && !record.printErrorDetail;
+}
+
+export function printCompletionDiagnostic(record) {
+  if (!record?.completionConflict && !record?.reconciledPrintError) return undefined;
+  return {
+    code: record.reconciledPrintError ? 'PRINT_ERROR_FLAG_RECONCILED' : 'PRINT_COMPLETION_CONFLICT',
+    category: 'technical', systemic: false,
+    message: record.reconciledPrintError
+      ? 'El registro conservaba printErr=1. La telemetría del mismo trabajo confirma su finalización. Los puntos se verifican por separado.'
+      : 'Creality comunica finalización y error simultáneamente. No se ha confirmado una finalización correcta.',
+    technical: { printId: record.printId, printState: record.printState, printError: record.printError,
+      printErrorDetail: record.printErrorDetail, printStartTime: record.printStartTime, printEndTime: record.printEndTime,
+      printJobTime: record.printJobTime, completed: record.completed, failed: record.failed,
+      completionEvidence: record.completionEvidence || null }
+  };
 }

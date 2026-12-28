@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.62
+
+- Distingue las paradas y eliminaciones manuales de seguimiento como «Cancelada manualmente». Migra los registros históricos identificables, los excluye de la tasa de errores y evita emitir eventos de fallo en Home Assistant por estas acciones voluntarias.
+- Contrasta las impresiones con estado finalizado y printErr=1 con la telemetría del mismo trabajo y dispositivo, incluyendo sus fechas. Solo reconcilia el indicador de cancelación cuando la evidencia confirma el fin; conserva los errores originales y no oculta errores de hardware ni cancelaciones reales.
+- Comprueba la recompensa por separado, incluso cuando la finalización sigue siendo contradictoria. Los boletos o una finalización no implican puntos acreditados.
+- Los cierres de impresión incluyen canal de ejecución y diagnóstico técnico con estado, código de error, fechas y evidencia de finalización. Corrige el mensaje «terminó en finalizada» registrado como fallo sin explicación.
+
 ## 1.0.61
 
 - Conserva el diagnóstico depurado de los rechazos al publicar comentarios por API, incluido código, mensaje del servidor, endpoint e identificador de petición.

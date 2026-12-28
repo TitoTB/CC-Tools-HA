@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { normalizePrintCancellations } from './printCancellation.js';
 import { reconcilePrintRunRewards } from './printRunHistory.js';
 import path from 'path';
 import { canonicalModelUrl, modelKeyFromUrl, modelSlugFromUrl, sameModelIdentity } from './modelIdentity.js';
@@ -288,7 +289,8 @@ export async function readRuns() {
       const raw = await fs.readFile(LOGS_PATH, 'utf8');
       const parsed = JSON.parse(raw);
       const runs = Array.isArray(parsed) ? parsed : [];
-      if (reconcilePrintRunRewards(runs)) await writeJsonAtomic(LOGS_PATH, runs);
+      const cancellations = normalizePrintCancellations(runs);
+      if (reconcilePrintRunRewards(runs) || cancellations) await writeJsonAtomic(LOGS_PATH, runs);
       return runs;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -305,6 +307,7 @@ export async function appendRun(run) {
       createdAt: new Date().toISOString(),
       ...run
     });
+    normalizePrintCancellations(runs);
     reconcilePrintRunRewards(runs);
     await writeJsonAtomic(LOGS_PATH, runs.slice(0, 200));
   });

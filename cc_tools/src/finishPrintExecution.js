@@ -94,6 +94,7 @@ export function parsePrintRecord(response) {
   const printStartTime = Number(record.printStartTime || 0);
   const printEndTime = Number(record.printEndTime || 0);
   const failed = [3, 4].includes(printState) || printError > 0;
+  const completionConflict = printState === 2 && printError > 0;
   const completed = !failed && printEndTime > 0 && printEndTime >= printStartTime && ![1, 5].includes(printState);
   return {
     printId: String(record.id || '').trim(),
@@ -107,9 +108,10 @@ export function parsePrintRecord(response) {
     printEndTime,
     completed,
     failed,
+    ...(completionConflict ? { completionConflict: true } : {}),
     active: [1, 5].includes(printState),
     paused: printState === 5,
-    stateLabel: ({ 0: 'En reposo', 1: 'Imprimiendo', 2: 'Finalizada', 3: 'Error', 4: 'Detenida', 5: 'Pausada' })[printState]
+    stateLabel: (completionConflict ? 'Finalizada con error comunicado' : ({ 0: 'En reposo', 1: 'Imprimiendo', 2: 'Finalizada', 3: 'Error', 4: 'Detenida', 5: 'Pausada' })[printState])
       || `Estado ${Number.isFinite(printState) ? printState : 'desconocido'}`,
     diagnostics: {
       printState,
@@ -214,7 +216,9 @@ export async function verifyVirtualPrint({ printId, gcodeId, deviceName, started
       printId: normalizedPrintId, gcodeId, deviceName, startedAt
     });
     const execution = { channel: 'api', label: 'API', fallbackUsed: false };
-    if (printRecord.failed) return { status: 'failed', printRecord, execution };
+    if (printRecord.failed) return { status: 'failed', printRecord, execution,
+      ...(printRecord.completionConflict && rewardBefore?.found
+        ? { rewardVerification: await apiRewardAfter(FINISH_PRINT_INCENTIVE_TITLE, rewardBefore) } : {}) };
     if (!printRecord.completed) return { status: 'printing', printRecord, execution };
     if (!rewardBefore?.found) return { status: 'unverified', printRecord, execution, rewardVerification: { status: 'unverified', before: rewardBefore } };
     const rewardVerification = await apiRewardAfter(FINISH_PRINT_INCENTIVE_TITLE, rewardBefore);
@@ -238,7 +242,8 @@ export async function verifyVirtualPrint({ printId, gcodeId, deviceName, started
         return { ok: detail?.code === 0, result: detail?.result };
       } });
       if (printRecord.failed) {
-        return { status: 'failed', printRecord };
+        return { status: 'failed', printRecord, ...(printRecord.completionConflict && rewardBefore?.found
+          ? { rewardVerification: compareIncentiveProgress(rewardBefore, await readRewardProgressSafely(page, observer, timezone)) } : {}) };
       }
       if (!printRecord.completed) {
         return { status: 'printing', printRecord };

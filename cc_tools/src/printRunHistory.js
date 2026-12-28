@@ -4,7 +4,7 @@ function printId(run) {
 }
 
 function finalPrintRun(run) {
-  if (run.taskId !== 'finishPrint' || !['success', 'failed'].includes(run.status) || !printId(run)) return false;
+  if (run.taskId !== 'finishPrint' || !['success', 'failed', 'cancelled'].includes(run.status) || !printId(run)) return false;
   const details = run.details || {};
   if (details.rewardVerification?.status === 'pending') return false;
   return details.printPhase === 'result' || details.printRecord?.completed === true || details.printRecord?.failed === true
