@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.64
+
+- Retira la opción de notificación exclusiva de premios de Made to Shine y su envío independiente por Telegram. Los premios siguen apareciendo en los registros.
+- Elimina el botón «Configurar Made to Shine» de Ajustes > Notificaciones. La configuración permanece accesible desde la tarjeta.
+- Conserva las notificaciones configurables de ejecución y error y elimina la preferencia obsoleta al cargar la configuración.
+
+
 ## 1.0.63
 
 - Incorpora Made to Shine para los votos diarios a creadores y diseños del evento Creality Cloud Awards 2026, con candidatos al azar y respeto de los votos ya emitidos.

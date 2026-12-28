@@ -97,7 +97,6 @@ const DEFAULT_CONFIG = {
     notifyOnModelBoostError: true,
     notifyOnMadeToShine: true,
     notifyOnMadeToShineError: true,
-    notifyOnMadeToShinePrize: true,
     notifyOnShopRedemption: true,
     notifyOnShopRedemptionError: true,
     notifyOnShopOrderShipped: true
@@ -878,6 +877,7 @@ export async function setDesignActionCompleted(designId, actionKey, completed) {
 
 function normalizeStoredConfig(stored) {
   const config = mergeConfig(DEFAULT_CONFIG, stored);
+  delete config.telegram.notifyOnMadeToShinePrize;
   if (!stored.tasks?.madeToShine?.settingsVersion && config.tasks.madeToShine.windowStart === '18:00') {
     config.tasks.madeToShine.windowStart = '08:00';
   }

@@ -882,7 +882,7 @@ app.patch('/api/config', async (req, res) => {
     config.telegram.notifyOnCommentError = input.telegram.notifyOnCommentError !== false;
     config.telegram.notifyOnModelBoost = input.telegram.notifyOnModelBoost !== false;
     config.telegram.notifyOnModelBoostError = input.telegram.notifyOnModelBoostError !== false;
-    for (const key of ['notifyOnMadeToShine', 'notifyOnMadeToShineError', 'notifyOnMadeToShinePrize']) {
+    for (const key of ['notifyOnMadeToShine', 'notifyOnMadeToShineError']) {
       if (typeof input.telegram[key] === 'boolean') config.telegram[key] = input.telegram[key];
     }
     config.telegram.notifyOnShopRedemption = input.telegram.notifyOnShopRedemption !== false;

@@ -1295,11 +1295,6 @@ async function notifyTaskResult(config, taskId, status, result, healthEvent = {}
     const enabled = status === 'success' ? config.telegram.notifyOnMadeToShine !== false : config.telegram.notifyOnMadeToShineError !== false;
     if (enabled) await sendTelegram(config, `${status === 'success' ? '✅' : '⚠️'} CC Tools: Made to Shine\n${result.message}`)
       .catch(error => console.error('[telegram]', error.message));
-    for (const draw of result.details?.prizes || []) {
-      if (config.telegram.notifyOnMadeToShinePrize !== false && draw.prize !== 'Sin premio') {
-        await sendTelegram(config, `🎁 CC Tools: Sorteo Made to Shine\n${draw.prize}`).catch(error => console.error('[telegram]', error.message));
-      }
-    }
     return;
   }
   if (taskId === 'modelBoosts') {
