@@ -108,24 +108,29 @@ export async function queueConfiguredFavoriteSyncs() {
   for (let index = 0; index < profiles.length; index++) {
     const profile = profiles[index];
     if (profile.isCommunity) {
-      // Spread community authors over the day instead of enqueueing the whole
-      // directory after every restart. Existing personal favorites keep their cadence.
-      if (communityQueued >= 3) continue;
-      const phase = communityAuthorPhase(`${config.community.profileId}:${profile.userId}`);
-      const checkedAt = Date.parse(profile.indexedAt || '');
-      const dayStart = Math.floor(now / 86400000) * 86400000;
-      const next = Number.isFinite(checkedAt) ? Math.max(checkedAt + 86400000, Math.floor(checkedAt / 86400000 + 1) * 86400000 + phase) : dayStart + phase;
-      if (now < next) continue;
+      // Enqueue new authors immediately. syncQueue serializes actual scans,
+      // while syncs deduplicates authors already waiting/running.
+      const plan = communitySyncPlan(profile, now);
+      if (!plan.due || syncs.has(profile.userId) || (!plan.initial && communityQueued >= 3)) continue;
       const saved = config.community.profiles.find(p => p.userId === profile.userId);
       if (saved) { saved.indexedAt = new Date(now).toISOString(); await writeConfig(config); }
       queueFavoriteProfileSync(profile, { full: true });
-      communityQueued++;
+      if (!plan.initial) communityQueued++;
       continue;
     }
     const plan = favoriteSyncPlan(profile, now);
     if (plan.due) queueFavoriteProfileSync(profile, { full: plan.full });
   }
   return profiles;
+}
+
+export function communitySyncPlan(profile, now = Date.now()) {
+  const checkedAt = Date.parse(profile.indexedAt || ''), elapsed = now - checkedAt;
+  const initial = !Number.isFinite(Date.parse(profile.fullIndexedAt || ''));
+  const retry = profile.indexStatus === 'error';
+  return { initial, full: true, due: retry
+    ? !Number.isFinite(checkedAt) || elapsed >= RETRY_SYNC_INTERVAL_MS
+    : initial || !Number.isFinite(checkedAt) || elapsed >= 86400000 };
 }
 
 export function favoriteSyncPlan(profile, now = Date.now()) {
@@ -209,7 +214,7 @@ export async function scanFavoriteProfile(profile, options = {}) {
     const scan = await scanApiFavorite(apiIdentity);
     if (scan) return scan;
   }
-  if (profile.isCommunity) throw new Error('No se pudo consultar el catálogo comunitario por API. Se conserva el índice y se revisará en su próxima actualización diaria.');
+  if (profile.isCommunity) throw new Error('No se pudo consultar el catálogo comunitario por API. Se conserva el índice y se reintentará automáticamente.');
   return withIsolatedBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     await page.goto(`${profile.profileUrl}/model`, { waitUntil: 'domcontentloaded' });

@@ -928,6 +928,16 @@ app.post('/api/community', async (req, res) => {
   }
 });
 
+app.post('/api/community/refresh', async (req, res) => {
+  try {
+    const community = await communityService.refresh();
+    return res.json({ ok: community?.status === 'active', community,
+      ...(community?.status !== 'active' ? { error: 'COMMUNITY_UNAVAILABLE', message: community?.lastError || 'No se pudo actualizar la comunidad.' } : {}) });
+  } catch (error) {
+    return res.status(409).json({ ok: false, error: error.code || 'COMMUNITY_ERROR', message: error.message });
+  }
+});
+
 app.patch('/api/config', async (req, res) => {
   let config = await readConfig();
   const input = req.body || {};

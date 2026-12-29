@@ -6,19 +6,20 @@ import { parseCrealityProfile } from './crealityProfile.js';
 import { ensureTaskApiSession } from './taskSession.js';
 import { readConfig, writeConfig, deactivateFavoriteProfile } from './storage.js';
 import { COMMUNITY_DEFAULT, effectiveFavoriteProfiles, enableCommunityPriority, normalizeCommunity } from './communityProfiles.js';
+import { queueConfiguredFavoriteSyncs } from './favoriteModelIndex.js';
 
 const DAY = 86400000;
 const SITE = 'https://aguacatec.es/wp-json/cc-tools/v1';
 const fail = (code, message) => Object.assign(new Error(message), { code });
-export function nextCommunitySync(now, installationId, previousDue = '') {
+export function nextCommunitySync(now, installationId) {
   const offset = crypto.createHash('sha256').update(installationId).digest().readUInt32BE(0) % DAY;
-  const previous = Date.parse(previousDue);
-  let next = Number.isFinite(previous) ? previous + DAY : (Math.floor(now / DAY) + 1) * DAY + offset;
+  let next = Math.floor(now / DAY) * DAY + offset;
   if (next <= now) next += (Math.floor((now - next) / DAY) + 1) * DAY;
   return new Date(next).toISOString();
 }
 export function createCommunityService({ read = readConfig, write = writeConfig, deactivate = deactivateFavoriteProfile,
   post = apiPost, session = apiSessionState, ensureSession = ensureTaskApiSession, fetcher = fetch, now = Date.now,
+  scheduleIndex = queueConfiguredFavoriteSyncs,
   directory = process.env.CCTOOLS_DATA_DIR || path.resolve('data') } = {}) {
   const secretPath = path.join(directory, 'community-registration.json');
   let queue = Promise.resolve(), timer;
@@ -97,7 +98,10 @@ export function createCommunityService({ read = readConfig, write = writeConfig,
       if (action === 'leave') return await saveCommunity({ ...COMMUNITY_DEFAULT, profileId: '', profiles: [], status: 'inactive' });
       const latest = await read(), oldMetadata = new Map((latest.community?.profiles || []).map(p => [p.userId, p]));
       const profiles = result.profiles.map(p => ({ ...oldMetadata.get(String(p.userId)), userId: String(p.userId), name: p.name, avatarUrl: p.avatarUrl, profileUrl: p.profileUrl }));
-      return await saveCommunity({ enabled: true, profileId: s.profile.userId, profiles, pending: '', status: 'active', lastSyncAt: new Date(now()).toISOString(), nextSyncAt: nextCommunitySync(now(), s.installationId, action === 'sync' ? c.community.nextSyncAt : ''), nextAttemptAt: '', lastError: '' });
+      const community = await saveCommunity({ enabled: true, profileId: s.profile.userId, profiles, pending: '', status: 'active', lastSyncAt: new Date(now()).toISOString(), nextSyncAt: nextCommunitySync(now(), s.installationId), nextAttemptAt: '', lastError: '' });
+      // Directory availability is independent of model-index API failures.
+      Promise.resolve().then(() => scheduleIndex()).catch(e => console.error('[community] index:', e.message));
+      return community;
     } catch (e) {
       if (['COMMUNITY_BLOCKED','COMMUNITY_INACTIVE'].includes(e.code)) return await saveCommunity({ enabled: false, profiles: [], pending: '', status: e.code === 'COMMUNITY_BLOCKED' ? 'blocked' : 'inactive', lastError: e.message, nextAttemptAt: '', nextSyncAt: '' });
       return await saveCommunity({ status: action === 'leave' ? 'leaving' : action === 'join' ? 'joining' : 'error', lastError: e.message,
@@ -137,9 +141,11 @@ export function createCommunityService({ read = readConfig, write = writeConfig,
       await write(c); return attempt(s, c, p);
     });
   }
-  async function tick() {
+  async function tick({ force = false } = {}) {
     return locked(async () => {
-      let c = await read(); if (!c.community?.enabled && !c.community?.pending) return;
+      let c = await read();
+      if (force && !c.community?.enabled) throw fail('COMMUNITY_NOT_ACTIVE', 'Activa la comunidad y espera a que se confirme el alta antes de actualizarla.');
+      if (!c.community?.enabled && !c.community?.pending) return;
       let s;
       try { s = await secret(); } catch (e) { return saveCommunity({ enabled: false, pending: 'leave', status: 'leaving', nextSyncAt: '', lastError: e.message }); }
       if (!s) return saveCommunity({ enabled: false, pending: 'leave', profiles: [], status: 'leaving', lastError: 'Falta la inscripción local. La baja remota necesita recuperar la credencial o retirar el perfil desde WordPress.' });
@@ -148,14 +154,23 @@ export function createCommunityService({ read = readConfig, write = writeConfig,
       if (c.community.enabled && ((current && current !== s.profile?.userId) || (sessionId && sessionId !== s.profile?.userId))) {
         await saveCommunity({ enabled: false, pending: 'leave', status: 'leaving', nextAttemptAt: '', lastError: '' }); c = await read();
       }
+      if (force && (!c.community.enabled || c.community.pending)) throw fail('COMMUNITY_NOT_ACTIVE', 'Activa la comunidad y espera a que se confirme el alta antes de actualizarla.');
+      if (force && now() - Date.parse(c.community.lastSyncAt || '') < 60000) throw fail('COMMUNITY_REFRESH_COOLDOWN', 'La comunidad acaba de actualizarse. Espera un minuto antes de volver a intentarlo.');
+      // Repair first deadlines written by 1.0.65/66, which could exceed 24 h.
+      const last = Date.parse(c.community.lastSyncAt || '');
+      if (!c.community.pending && Number.isFinite(last) && Date.parse(c.community.nextSyncAt || '') > last + DAY) {
+        await saveCommunity({ nextSyncAt: nextCommunitySync(last, s.installationId) });
+        c = await read();
+      }
+      if (force && c.community.nextAttemptAt && Date.parse(c.community.nextAttemptAt) > now()) throw fail('COMMUNITY_REFRESH_COOLDOWN', 'La comunidad no está disponible temporalmente. Espera al próximo reintento automático.');
       if (c.community.nextAttemptAt && Date.parse(c.community.nextAttemptAt) > now()) return;
-      if (!c.community.pending && Date.parse(c.community.nextSyncAt || '') > now()) return;
+      if (!force && !c.community.pending && Date.parse(c.community.nextSyncAt || '') > now()) return;
       if (c.community.enabled && current === s.profile?.userId && c.crealityProfile?.name) {
         s.profile = publicProfile(c.crealityProfile); await persist(s);
       }
       return attempt(s, c);
     });
   }
-  return { toggle, tick, start() { if (timer) return; tick().catch(e => console.error('[community]', e.message)); timer = setInterval(() => tick().catch(e => console.error('[community]', e.message)), 60000); timer.unref?.(); }, stop() { clearInterval(timer); timer = null; } };
+  return { toggle, tick, refresh: () => tick({ force: true }), start() { if (timer) return; tick().catch(e => console.error('[community]', e.message)); timer = setInterval(() => tick().catch(e => console.error('[community]', e.message)), 60000); timer.unref?.(); }, stop() { clearInterval(timer); timer = null; } };
 }
 export const communityService = createCommunityService();

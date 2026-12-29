@@ -1415,5 +1415,11 @@ export const english = {
   "Envío FlowSlicer aceptado: {0}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.": "FlowSlicer submission accepted: {0}. Confirmation pending; tracking will recover automatically without submitting another print.",
   "Envío Make aceptado: {0}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.": "Make submission accepted: {0}. Confirmation pending; tracking will recover automatically without submitting another print.",
   "Envío FlowSlicer aceptado; confirmación pendiente. Se recuperará el seguimiento automáticamente sin repetir la impresión.": "FlowSlicer submission accepted; confirmation pending. Tracking will recover automatically without submitting another print.",
-  "Envío aceptado; confirmación pendiente: {0}": "Submission accepted; confirmation pending: {0}"
+  "Envío aceptado; confirmación pendiente: {0}": "Submission accepted; confirmation pending: {0}",
+  "Actualizar comunidad": "Refresh community",
+  "Comunidad actualizada. Los catálogos se actualizarán en segundo plano.": "Community refreshed. Catalogs will update in the background.",
+  "Activa la comunidad y espera a que se confirme el alta antes de actualizarla.": "Enable the community and wait for enrollment to be confirmed before refreshing it.",
+  "La comunidad acaba de actualizarse. Espera un minuto antes de volver a intentarlo.": "The community was just refreshed. Wait one minute before trying again.",
+  "La comunidad no está disponible temporalmente. Espera al próximo reintento automático.": "The community is temporarily unavailable. Wait for the next automatic retry.",
+  "No se pudo consultar el catálogo comunitario por API. Se conserva el índice y se reintentará automáticamente.": "The community catalog could not be queried through the API. The index is retained and will be retried automatically."
 };
