@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.66
+
+- Corrige el seguimiento de FlowSlicer cuando Creality acepta el envío pero la consulta posterior agota su tiempo: conserva el trabajo como aceptado con confirmación pendiente, reintenta solo las consultas y recupera el registro exacto sin repetir el envío ni el laminado.
+- El monitor recupera automáticamente las tareas aceptadas guardadas antes de reiniciar, también las creadas en 1.0.65 que no llegaron a registrar pendingVerification. Conserva perfil, bandeja, valoración y referencia de recompensa; no utiliza una tarea distinta ni libera un envío sin confirmar.
+- Mantiene bloqueada la programación mientras se confirma el trabajo y distingue el envío aceptado en Mis impresoras y en los logs, en español e inglés.
+- Tras recuperar el seguimiento verifica la finalización y los puntos por API y publica la valoración configurada solo para la impresión exacta completada correctamente. Los fallos temporales al consultar la valoración mantienen el seguimiento para reintentarlo; una publicación con resultado incierto conserva la protección contra duplicados.
+
 ## 1.0.65
 
 - Incorpora impresión API-first desde perfiles compatibles de autores favoritos mediante FlowSlicer, tanto en Mis impresoras como en Programar impresiones. Permite alternar Biblioteca/Favoritos y seleccionar modelos en un catálogo con imagen, autor, duración, ordenación y paginación. Esta primera implementación admite Ender-3 V3 (F001), boquilla de 0,4 mm y PLA; conserva los ajustes de proceso del autor al adaptar la bandeja.

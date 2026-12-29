@@ -34,8 +34,12 @@ export async function startVirtualPrint(taskConfig = {}, options = {}) {
     const cursor = Math.max(0, Number(taskConfig.flowCursor) || 0);
     const bag = profiles.flatMap(p => Array(taskConfig.printMode === 'quantities' ? p.quantity : 1).fill(p));
     const selected = bag[taskConfig.printMode === 'random' ? Math.floor(Math.random() * bag.length) : cursor % bag.length];
-    const execution = await startFlowPrint(selected, taskConfig.printerDeviceName, { assertActive: options.assertActive });
-    return { success: true, message: execution.recoveredSubmission ? `Seguimiento FlowSlicer recuperado: ${execution.file.name}. No se envió otra impresión.` : `Envío FlowSlicer aceptado: ${execution.file.name}. Esperando confirmación de la impresora.`, details: { ...execution, printerProfileId: taskConfig.activePrinterProfileId || '', printerName: taskConfig.printerName, deviceName: taskConfig.printerDeviceName, manualSelection: taskConfig.manualSelection === true, flowCursor: execution.recoveredSubmission ? cursor : cursor + 1 } };
+    const execution = await startFlowPrint(selected, taskConfig.printerDeviceName, { assertActive: options.assertActive,
+      tracking: { source: options.executionSource || 'manual', printerProfileId: taskConfig.activePrinterProfileId || '', printerName: taskConfig.printerName,
+        manualSelection: taskConfig.manualSelection === true, timezone: taskConfig.timezone } });
+    return { success: true, message: execution.submissionPending
+      ? `Envío FlowSlicer aceptado: ${execution.file.name}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.`
+      : execution.recoveredSubmission ? `Seguimiento FlowSlicer recuperado: ${execution.file.name}. No se envió otra impresión.` : `Envío FlowSlicer aceptado: ${execution.file.name}. Esperando confirmación de la impresora.`, details: { ...execution, printerProfileId: taskConfig.activePrinterProfileId || '', printerName: taskConfig.printerName, deviceName: taskConfig.printerDeviceName, manualSelection: taskConfig.manualSelection === true, flowCursor: execution.recoveredSubmission ? cursor : cursor + 1 } };
   }
   const selection = selectNextPrintFile(taskConfig);
   const file = normalizeGcodeRecords(taskConfig.cloudFileRecords)
@@ -149,10 +153,11 @@ export function applyStartedVirtualPrint(finishPrint, result, source = 'manual',
   if (details.lastFavoriteAuthorId && !details.recoveredSubmission && !details.manualSelection) finishPrint.lastFavoriteAuthorId = details.lastFavoriteAuthorId;
   finishPrint.shuffleBag = details.selection?.shuffleBag || finishPrint.shuffleBag || [];
   finishPrint.shuffleBagCursor = Math.max(0, Number(details.selection?.shuffleBagCursor) || 0);
-  incrementPrintUsage(finishPrint, file);
+  if (!details.trackingRecovered) incrementPrintUsage(finishPrint, file);
   finishPrint.pendingVerification = {
     printId: details.printId,
     taskId: details.taskId,
+    ...(details.submissionPending ? { submissionPending: true } : {}),
     ...(details.deviceName || finishPrint.printerDeviceName
       ? { deviceName: details.deviceName || finishPrint.printerDeviceName } : {}),
     file,
@@ -168,7 +173,7 @@ export function applyStartedVirtualPrint(finishPrint, result, source = 'manual',
     timezone: finishPrint.timezone || 'Europe/Madrid',
     rewardBefore: details.rewardVerification?.before || null,
     startedAt: details.submissionStartedAt || startedAt.toISOString(),
-    nextCheckAt: new Date(startedAt.getTime() + 5 * 60 * 1000).toISOString(),
+    nextCheckAt: new Date(startedAt.getTime() + (details.submissionPending ? 30000 : 5 * 60 * 1000)).toISOString(),
     lastCheckedAt: '',
     verificationAttempts: 0
   };

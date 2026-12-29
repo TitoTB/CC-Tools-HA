@@ -11,6 +11,7 @@ import { finishPrintProfileForPending, normalizeFinishPrintProfiles } from './fi
 import { pauseForExpiredSession } from './sessionHealth.js';
 import { attemptAutomaticSessionRecovery, sessionClosedNotification } from './sessionRecovery.js';
 import { ensureTaskApiSession } from './taskSession.js';
+import { recoverFlowPrintTracking } from './flowPrintRecovery.js';
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const RETRY_INTERVAL_MS = 5 * 60 * 1000;
@@ -42,6 +43,10 @@ export async function recoverStalePendingFinishPrint(now = new Date()) {
   const config = await readConfig();
   const pending = config.tasks.finishPrint.pendingVerification;
   if (!isCompletedPendingFromPreviousDay(pending, now)) return { status: 'unchanged' };
+  if (pending.flowSlicer?.rating
+    && !['published', 'already-rated', 'unconfirmed', 'invalid', 'disabled'].includes(pending.flowRating?.status)) {
+    return { status: 'unchanged' }; // The monitor must still finish the rating after a restart.
+  }
 
   try {
     return await finalizeCompletedWithoutVerifiedReward(config, pending, {
@@ -64,12 +69,17 @@ export async function checkPendingFinishPrint() {
 }
 
 async function checkPendingFinishPrintUnlocked() {
-  const config = await readConfig();
+  let config = await readConfig();
   if (config.automationHealth?.state === 'paused') {
     return {
       status: 'paused',
       reasonCode: config.automationHealth.reasonCode || ''
     };
+  }
+  if (!config.tasks.finishPrint.pendingVerification?.printId) {
+    const recovery = await recoverFlowPrintTracking(config);
+    if (!['idle', 'tracked', 'recovered'].includes(recovery.status)) return recovery;
+    config = await readConfig();
   }
   const pending = config.tasks.finishPrint.pendingVerification;
   if (!pending?.printId) {
@@ -123,6 +133,18 @@ async function checkPendingFinishPrintUnlocked() {
 
     if (result.status === 'failed') {
       return await finalizeFailedPrint(freshConfig, current, result);
+    }
+
+    // A temporary rating read failure must not finalize the print and remove
+    // the only durable record needed to publish its Make rating later.
+    if (result.printRecord?.completed && current.flowSlicer?.rating
+      && ['unavailable', 'waiting', 'identity-unconfirmed'].includes(current.flowRating?.status)) {
+      current.lastCheckedAt = new Date().toISOString();
+      current.nextCheckAt = new Date(Date.now() + RETRY_INTERVAL_MS).toISOString();
+      current.printRecord = result.printRecord;
+      current.verificationError = 'FLOWSLICER_RATING_PENDING';
+      await writeConfig(freshConfig);
+      return { ...result, status: 'rating_pending' };
     }
 
     if (result.status === 'unverified') {

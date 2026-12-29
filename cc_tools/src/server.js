@@ -528,9 +528,9 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
         }
       }
       const pending = task.pendingVerification;
-      status.pending = Boolean(pending?.printId && (
-        status.diagnostics?.printStatus?.expectedPrintId === pending.printId
-        || pending.printId === status.printId
+      status.pending = Boolean((pending?.printId || pending?.submissionPending) && (
+        (pending.printId && status.diagnostics?.printStatus?.expectedPrintId === pending.printId)
+        || (pending.printId && pending.printId === status.printId)
         || (pending.deviceName && pending.deviceName === status.deviceName)
         || (pending.printerProfileId && pending.printerProfileId === status.printerProfileId)
         || (!pending.deviceName && !pending.printerProfileId && pending.printerName === status.printerName

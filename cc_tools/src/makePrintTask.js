@@ -91,6 +91,7 @@ export async function startMakePrint(task, { config, catalog = readFavoritePrint
         if (++preparations > 4) throw flowError('MAKE_PREPARATION_LIMIT', 'Se alcanzó el límite de laminados de esta ejecución. Se conservan los candidatos restantes para otro intento.');
         const execution = await execute({ ...canonical, make: true, rating: 5 }, task.printerDeviceName, {
           assertActive,
+          tracking: { source: 'schedule', printerProfileId: task.activePrinterProfileId || '', printerName: task.printerName, timezone: task.timezone },
           beforeSubmit: async () => {
             if (await hasOwnMakeRating(canonical.modelGroupId, ownUserId, { post, assertActive })) throw flowError('MAKE_ALREADY_RATED', 'El diseño ya ha sido valorado. Se buscará otro.');
             reservation = await history.reserve(ownUserId, canonical);
@@ -98,7 +99,9 @@ export async function startMakePrint(task, { config, catalog = readFavoritePrint
             excluded.add(canonical.modelGroupId);
           }
         });
-        return { success: true, message: execution.recoveredSubmission
+        return { success: true, message: execution.submissionPending
+          ? `Envío Make aceptado: ${execution.file.name}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.`
+          : execution.recoveredSubmission
           ? `Seguimiento Make recuperado: ${execution.file.name}. No se envió otra impresión.`
           : `Envío Make aceptado (${source === 'catalog' ? 'catálogo general' : 'autores favoritos'}): ${execution.file.name}. Esperando confirmación de la impresora.`,
           details: { ...execution, printerProfileId: task.activePrinterProfileId || '', printerName: task.printerName,

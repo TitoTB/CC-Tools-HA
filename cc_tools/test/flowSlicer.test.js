@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { read3mfArchive, write3mfArchive } from '../src/threeMfArchive.js';
 import { prepareFlow3mf } from '../src/flowSlicer3mf.js';
 import { normalizeFlowSelection } from '../src/flowSlicerSelection.js';
-import { inspectFlowProfile, prepareFlowSlice, startFlowPrint, rateFinishedFlowPrint, verifyFlowGcode, allowedFlowDownload, cancelFlowPreparations } from '../src/flowSlicerApi.js';
+import { inspectFlowProfile, prepareFlowSlice, startFlowPrint, rateFinishedFlowPrint, verifyFlowGcode, allowedFlowDownload, cancelFlowPreparations, recoverAcceptedFlowPrint } from '../src/flowSlicerApi.js';
 import { readPrintIntent, writePrintIntent, settleConfirmedPrintIntent, printIntentRevision, resolvePrintIntent } from '../src/apiPrintIntents.js';
 import { parsePrintRecord } from '../src/finishPrintExecution.js';
 import { manualVirtualPrintConfig, applyStartedVirtualPrint } from '../src/finishPrintTask.js';
@@ -200,6 +200,45 @@ test('lost submission response stays protected and cannot be submitted a second 
   await assert.rejects(startFlowPrint(selection, deviceName, f), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
   await assert.rejects(startFlowPrint(selection, deviceName, f), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
   assert.equal(attempts, 1); assert.ok(await readPrintIntent(deviceName, f.directory));
+});
+
+test('timeout after acceptance persists pending tracking and recovers the exact print without a second send', async t => {
+  const f = { ...fixture(), directory: await temporary(t), tracking: { source: 'manual', printerName: 'Ender V3', manualSelection: true } };
+  const transport = f.post;
+  let queries = 0, timeout = true;
+  f.post = async (endpoint, body) => {
+    if (endpoint.endsWith('queryPrintTask') && ++queries > 1 && timeout) return { ok: false, reason: 'NETWORK_ERROR', diagnostic: { errorType: 'timeout' } };
+    return transport(endpoint, body);
+  };
+  const result = await startFlowPrint(selection, deviceName, f);
+  assert.equal(result.submissionPending, true);
+  assert.equal(result.taskId, taskId);
+  assert.equal(result.printId, undefined);
+  assert.equal(result.diagnostics[0].technical.taskId, taskId);
+  assert.equal(f.starts(), 1);
+  const task = {};
+  applyStartedVirtualPrint(task, { details: { ...result, deviceName } });
+  assert.equal(task.pendingVerification.submissionPending, true);
+  assert.equal(task.pendingVerification.rewardBefore.done, 0);
+  timeout = false;
+  const recovered = await recoverAcceptedFlowPrint(deviceName, f);
+  assert.equal(recovered.printId, printId);
+  assert.equal(recovered.file.id, actualGcodeId);
+  assert.equal(recovered.flowSlicer.profileId, profileId);
+  assert.equal(recovered.tracking.printerName, 'Ender V3');
+  assert.equal(f.starts(), 1);
+  assert.equal(f.calls.filter(c => c.endpoint.endsWith('generalSlice')).length, 1);
+});
+
+test('read-only recovery refuses another task and cannot create any new print', async t => {
+  const f = { ...fixture(), directory: await temporary(t) };
+  await writePrintIntent({ payload: { deviceName, gcodeId, taskName: 'flow.gcode' }, startedAt: new Date().toISOString(), accepted: { taskId },
+    flowSlicer: { ...normalizeFlowSelection(selection), modelGroupId } }, f.directory);
+  f.responses.queryPrintTask = () => ({ taskInfo: { taskId: '0'.repeat(24) }, printInfo: { id: printId } });
+  await assert.rejects(recoverAcceptedFlowPrint(deviceName, f), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
+  assert.equal(f.starts(), 0);
+  assert.ok(await readPrintIntent(deviceName, f.directory));
+  assert.equal(f.calls.length, 1);
 });
 
 test('automatic favorites never submits when the adapted slice is shorter than 20 minutes', async t => {

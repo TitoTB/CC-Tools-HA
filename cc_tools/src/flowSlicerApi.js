@@ -125,24 +125,58 @@ export async function prepareFlowSlice(value, deviceName, { post = webPost, fetc
 
 function uncertain() { return flowError('FINISH_PRINT_SUBMISSION_UNCERTAIN', 'El envío de FlowSlicer está pendiente de confirmación. No se repetirá ni se usará el navegador. Actualiza Mis impresoras o vuelve a consultar esta impresión.'); }
 
+function pendingFlowResult(intent, diagnostic) {
+  return { ...recoveredPrintResult(intent), file: flowFile(intent.flowSlicer, intent.payload.gcodeId),
+    flowSlicer: intent.flowSlicer, execution: flowExecution, submissionPending: true,
+    tracking: intent.tracking,
+    diagnostics: [{ code: 'FLOWSLICER_CONFIRMATION_PENDING', category: 'technical', systemic: false,
+      message: 'Envío FlowSlicer aceptado; confirmación pendiente. Se recuperará el seguimiento automáticamente sin repetir la impresión.',
+      technical: { taskId: intent.accepted.taskId, deviceName: intent.payload.deviceName, profileId: intent.flowSlicer.profileId,
+        stage: 'submission-confirmation', ...(diagnostic ? { api: diagnostic } : {}) } }] };
+}
+
 async function recoverFlow(intent, { post, directory, sleep, attempts }) {
   if (!intent.accepted?.taskId) throw uncertain();
+  let networkFailures = 0;
   for (let n = 0; n < attempts; n++) {
-    const task = await read(post, '/api/rest/print/cluster/ctl/queryPrintTask', { deviceName: intent.payload.deviceName });
+    const response = await post('/api/rest/print/cluster/ctl/queryPrintTask', { deviceName: intent.payload.deviceName });
+    if (!response.ok && response.reason === 'NETWORK_ERROR') {
+      if (++networkFailures >= 2 || n === attempts - 1) return pendingFlowResult(intent, response.diagnostic);
+      await sleep(2000);
+      continue;
+    }
+    if (!response.ok) {
+      const error = flowError(response.reason === 'LOGIN_REQUIRED' ? 'LOGIN_REQUIRED' : 'FLOWSLICER_API_UNAVAILABLE', 'No se pudo completar la consulta de FlowSlicer.');
+      error.technical = { stage: 'submission-confirmation', taskId: intent.accepted.taskId, api: response.diagnostic };
+      throw error;
+    }
+    const task = response.result || {};
     if (task.taskInfo?.taskId !== intent.accepted.taskId) throw uncertain();
     const printId = task.printInfo?.id;
     if (id(printId) && printId !== intent.flowSlicer.beforePrintId && id(task.taskInfo.gcodeId)) {
-      const raw = await read(post, '/api/cxy/v3/print/record/detail', { id: printId });
+      let raw;
+      try { raw = await read(post, '/api/cxy/v3/print/record/detail', { id: printId }); }
+      catch (error) { if (error.code === 'FLOWSLICER_API_UNAVAILABLE') return pendingFlowResult(intent, error.technical); throw error; }
       const start = Number(raw.printStartTime) * 1000;
       if (raw.id !== printId || raw.deviceName !== intent.payload.deviceName || raw.id3mf !== intent.flowSlicer.profileId || raw.modelGroupId !== intent.flowSlicer.modelGroupId || raw.gcodeId !== task.taskInfo.gcodeId || !Number.isFinite(start) || start < Date.parse(intent.startedAt) - 120000 || start > Date.now() + 120000) throw uncertain();
       intent.payload.gcodeId = raw.gcodeId;
       intent.accepted.printId = printId;
       await writePrintIntent(intent, directory);
-      return { ...recoveredPrintResult(intent), file: flowFile(intent.flowSlicer, raw.gcodeId), flowSlicer: intent.flowSlicer, execution: flowExecution };
+      return { ...recoveredPrintResult(intent), file: flowFile(intent.flowSlicer, raw.gcodeId), flowSlicer: intent.flowSlicer, execution: flowExecution, tracking: intent.tracking };
     }
     await sleep(2000);
   }
-  throw uncertain();
+  return pendingFlowResult(intent);
+}
+
+// Recovery only: never slice, upload, create a print or publish a rating here.
+export async function recoverAcceptedFlowPrint(deviceName, { post = webPost, directory = printIntentsDirectory(), sleep = pause, attempts = 2 } = {}) {
+  return withPrintIntentLock(deviceName, directory, async () => {
+    const intent = await readPrintIntent(deviceName, directory);
+    if (!intent?.flowSlicer || !intent.accepted?.taskId) return null;
+    if (intent.accepted.printId) return { ...recoveredPrintResult(intent), execution: flowExecution, tracking: intent.tracking };
+    return recoverFlow(intent, { post, directory, sleep, attempts });
+  });
 }
 
 export async function startFlowPrint(value, deviceName, options = {}) {
@@ -181,7 +215,7 @@ export async function startFlowPrint(value, deviceName, options = {}) {
     if (!rewardBefore) throw flowError('FLOWSLICER_REWARD_UNAVAILABLE', 'No se pudo consultar la recompensa antes del envío. No se imprimió.');
     await options.beforeSubmit?.(prepared);
     const b = prepared.body;
-    const intent = { payload: { deviceName, gcodeId: prepared.gcodeId, taskName: flowFile(prepared.selection).name }, startedAt: new Date().toISOString(), rewardBefore, flowSlicer: { ...prepared.selection, modelGroupId: prepared.profile.modelGroupId, originPrinterInternalName: prepared.profile.originPrinterInternalName, beforePrintId: before.printInfo?.id || '', verification: prepared.verification } };
+    const intent = { payload: { deviceName, gcodeId: prepared.gcodeId, taskName: flowFile(prepared.selection).name }, startedAt: new Date().toISOString(), rewardBefore, tracking: options.tracking || {}, flowSlicer: { ...prepared.selection, modelGroupId: prepared.profile.modelGroupId, originPrinterInternalName: prepared.profile.originPrinterInternalName, beforePrintId: before.printInfo?.id || '', verification: prepared.verification } };
     controller.signal.throwIfAborted();
     if (Date.now() > deadline) throw flowError('FLOWSLICER_DEADLINE', 'La preparación agotó su tiempo. No se envió ninguna impresión.');
     options.assertActive?.();
