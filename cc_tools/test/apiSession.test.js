@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rememberApiSession, clearApiSession, apiPost, apiGet } from '../src/apiSession.js';
 
+test('FlowSlicer web transport preserves authentication and leaves other API clients unchanged', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    rememberApiSession({ __cxy_token_: 'test-flow-token', __cxy_uid_: 'test-flow-user', __cxy_app_id_: 'mobile-app' });
+    const calls = [];
+    globalThis.fetch = async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({ code: 0, result: {} }) }; };
+    await apiPost('/api/cxy/v3/model/3mfDetail', { id: 'test' }, { web: true });
+    await apiPost('/api/ordinary', {});
+    assert.equal(new URL(calls[0].url).hostname, 'www.crealitycloud.com');
+    assert.equal(calls[0].options.headers.__cxy_token_, 'test-flow-token');
+    assert.equal(calls[0].options.headers.__cxy_app_id_, 'cxy-gen2');
+    assert.equal(calls[0].options.redirect, 'error');
+    assert.equal(new URL(calls[1].url).hostname, 'api.crealitycloud.com');
+    assert.equal(calls[1].options.headers.__cxy_app_id_, 'mobile-app');
+  } finally { globalThis.fetch = originalFetch; clearApiSession(); }
+});
+
 test('sesión API: filtra cabeceras, invalida credenciales y no reintenta mutaciones', async () => {
   const originalFetch = globalThis.fetch;
   try {

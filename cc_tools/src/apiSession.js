@@ -18,10 +18,10 @@ export function rememberApiSession(requestHeaders = {}) {
 export function clearApiSession() { headers = null; }
 export function apiSessionState() { return { available: Boolean(headers), userId: String(headers?.__cxy_uid_ || '') }; }
 
-export async function apiPost(path, body = {}, { signal } = {}) {
+export async function apiPost(path, body = {}, { signal, web = false } = {}) {
   const webCheckin = webCheckinPaths.has(path);
   const gala = path.startsWith('/api/rest/lottery/annualGala/');
-  const endpoint = `${webCheckin || gala ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com'}${path}`;
+  const endpoint = `${web || webCheckin || gala ? 'https://www.crealitycloud.com' : 'https://api.crealitycloud.com'}${path}`;
   if (!headers) return { ok: false, reason: 'NO_SESSION', diagnostic: buildApiDiagnostic({ endpoint, reason: 'NO_SESSION' }) };
   const sessionHeaders = headers;
   let stage = 'request';
@@ -31,8 +31,9 @@ export async function apiPost(path, body = {}, { signal } = {}) {
       method: 'POST',
       headers: { ...sessionHeaders, __cxy_requestid_: crypto.randomUUID(), 'content-type': 'application/json; charset=utf-8',
         ...(gala ? { __cxy_app_id_: 'cxy-gen2', __cxy_app_ver_: '7.3.28', __cxy_platform_: '2' } : {}),
+        ...(web ? { __cxy_app_id_: 'cxy-gen2', __cxy_app_ver_: '7.4.0', __cxy_platform_: '2', __cxy_app_ch_: 'creality', origin: 'https://www.crealitycloud.com' } : {}),
         ...(webCheckin ? { origin: 'https://www.crealitycloud.com' } : {}) },
-      ...(webCheckin || gala ? { redirect: 'error' } : {}),
+      ...(web || webCheckin || gala ? { redirect: 'error' } : {}),
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
     });

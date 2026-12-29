@@ -13,6 +13,30 @@ CC Tools es una herramienta diseñada, en conjunto con [esta integración](https
 - Programar notificaciones de Telegram que te avisen de los eventos importantes.
 - Exponer ciertas entidades en Home Assistant, para usarlas en tus notificaciones, paneles y automatizaciones.
 
+## Novedades de 1.0.65
+
+### Perfiles de impresión y Make
+
+En **Mis impresoras** y **Programar impresiones** puedes alternar entre **Biblioteca**, con tus G-code, y **Favoritos**, con perfiles compatibles seleccionados desde el catálogo del corazón amarillo. La impresión desde perfiles utiliza FlowSlicer por API. Esta primera implementación admite **Ender-3 V3 (F001), boquilla de 0,4 mm y PLA**. Las demás impresoras conservan la impresión desde la biblioteca.
+
+El corazón de la barra de **Programar impresiones** crea una **Programación Make**. Busca primero entre autores favoritos y después en el catálogo general, excluye tus propios diseños y los que ya has valorado, alterna autores y duraciones y comprueba que la bandeja dure **más de 15 y menos de 90 minutos** después del laminado. Configura horario, intervalo y cantidad diaria; el valor inicial de una nueva programación es 10. Tras confirmar la finalización correcta, publica cinco estrellas sobre el trabajo exacto. Los puntos se verifican de forma independiente y las valoraciones aparecen en Diseños.
+
+Los envíos y valoraciones inciertos no se repiten automáticamente. Un archivo de un modelo rechazado antes de cualquier envío queda diagnosticado y Make puede probar otro; los fallos del paquete común de parámetros o los envíos sin confirmar detienen la ejecución.
+
+### Comunidad
+
+El corazón de la cabecera abre **Únete a la comunidad**. Activar **Compartir mi perfil** registra la cuenta de Creality verificada en el directorio de Aguacatec y activa la prioridad de favoritos en las cinco herramientas que la utilizan, sin habilitar las tareas. Desmarcar una de esas prioridades y aceptar el aviso da de baja inmediatamente.
+
+La tarjeta Comunidad de Favoritos agrupa los perfiles, evita duplicados y actualiza el directorio diariamente, de forma escalonada. Las estadísticas incluyen tu propio perfil, mientras que las actividades lo excluyen. La baja local es inmediata; los demás miembros reciben las actualizaciones al sincronizar. Las inscripciones caducan tras 30 días sin renovación. No se envían a WordPress cookies, contraseñas ni tokens de Creality.
+
+El [plugin WordPress CC Tools](wordpress/cc-tools/README.md), cuyo ZIP se adjunta a la release, permite administrar altas, bajas y bloqueos sin crear usuarios WordPress. La inscripción inicial confía en la identidad comunicada por el cliente; la verificación independiente de propiedad frente a clientes modificados no forma parte de esta versión.
+
+### Idioma
+
+**Ajustes > Sesión > Idioma** permite elegir **Automático**, **Español** o **English**, con guardado inmediato. Automático usa la primera preferencia del navegador: español para español, gallego, euskera, catalán y valenciano, incluidas variantes regionales; inglés para el resto. La selección manual prevalece y persiste tras reiniciar.
+
+Se adaptan la interfaz, las fechas, los números y los mensajes de CC Tools, incluidos registros antiguos al mostrarlos y descargarlos. Los nombres de diseños, autores, ficheros, comentarios y datos técnicos originales se conservan. La zona horaria no cambia. Las notificaciones usan la preferencia guardada; en automático, el último idioma detectado por la interfaz.
+
 ## Made to Shine
 
 La tarjeta Made to Shine permite programar los votos del evento Creality Cloud Awards 2026 a creadores y diseños. Elige candidatos al azar en cada ronda, respeta los votos ya realizados y participa automáticamente en los sorteos disponibles, con un máximo de dos al día. El contador muestra 0/2, 1/2 o 2/2 sorteos.

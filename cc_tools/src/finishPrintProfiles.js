@@ -1,8 +1,11 @@
 import { normalizeGcodeFiles, normalizeGcodeRecords } from './finishPrintSelection.js';
+import { normalizeFlowProfiles } from './flowSlicerSelection.js';
 
 const PROFILE_FIELDS = [
   'windowStart', 'windowEnd', 'dailyLimit', 'minIntervalMinutes',
   'printMode',
+  'scheduleType', 'makeAuthorQueue', 'makeNextDuration',
+  'printSource', 'flowProfiles', 'flowCursor', 'lastFavoriteAuthorId',
   'printerName', 'printerDeviceId', 'printerDeviceName', 'printerTelemetryId', 'printerInterName', 'printerDeviceType', 'printerImageUrl',
   'cloudFiles', 'cloudFileRecords', 'fileUsageCounts', 'shuffleBag', 'shuffleBagCursor',
   'discoveryUpdatedAt', 'printPlanDate', 'printPlan', 'printPlanCursor',
@@ -68,6 +71,8 @@ function legacyProfile(task) {
 }
 
 function normalizeProfile(profile = {}, index = 0) {
+  const legacyMake = profile.printMode === 'favorites';
+  const make = profile.scheduleType === 'make' || legacyMake;
   const cloudFiles = normalizeGcodeFiles(profile.cloudFiles);
   const cloudFileRecords = normalizeGcodeRecords(profile.cloudFileRecords)
     .filter((record) => cloudFiles.includes(record.name));
@@ -75,11 +80,18 @@ function normalizeProfile(profile = {}, index = 0) {
     || `printer-${index + 1}`;
   return {
     id,
+    scheduleType: make ? 'make' : 'print',
+    makeAuthorQueue: [...new Set((Array.isArray(profile.makeAuthorQueue) ? profile.makeAuthorQueue : []).map(String).filter(id => /^\d+$/.test(id)))].slice(0, 200),
+    makeNextDuration: profile.makeNextDuration === 'long' ? 'long' : 'short',
+    printSource: make || profile.printSource === 'favorites' ? 'favorites' : profile.printSource === 'flowslicer' ? 'flowslicer' : 'gcode',
+    lastFavoriteAuthorId: String(profile.lastFavoriteAuthorId || ''),
+    flowProfiles: normalizeFlowProfiles(profile.flowProfiles),
+    flowCursor: Math.max(0, Math.floor(Number(profile.flowCursor) || 0)),
     windowStart: validClock(profile.windowStart, '08:00'),
     windowEnd: validClock(profile.windowEnd, '20:00'),
     dailyLimit: clamp(profile.dailyLimit, 0, 10, 1),
     minIntervalMinutes: clamp(profile.minIntervalMinutes, 10, 1440, 10),
-    printMode: ['quantities', 'ordered', 'random'].includes(profile.printMode) ? profile.printMode : 'random',
+    printMode: !make && ['quantities', 'ordered', 'random'].includes(profile.printMode) ? profile.printMode : 'random',
     printerName: String(profile.printerName || '').trim().slice(0, 120),
     printerDeviceId: String(profile.printerDeviceId || '').trim().slice(0, 120),
     printerDeviceName: String(profile.printerDeviceName || '').trim().slice(0, 160),
@@ -97,11 +109,11 @@ function normalizeProfile(profile = {}, index = 0) {
     shuffleBag: Array.isArray(profile.shuffleBag) ? profile.shuffleBag.filter((file) => cloudFiles.includes(file)) : [],
     shuffleBagCursor: Math.max(0, Number(profile.shuffleBagCursor) || 0),
     discoveryUpdatedAt: String(profile.discoveryUpdatedAt || ''),
-    printPlanDate: String(profile.printPlanDate || ''),
-    printPlan: Array.isArray(profile.printPlan) ? profile.printPlan.map(String) : [],
-    printPlanCursor: Math.max(0, Number(profile.printPlanCursor) || 0),
+    printPlanDate: legacyMake ? '' : String(profile.printPlanDate || ''),
+    printPlan: !legacyMake && Array.isArray(profile.printPlan) ? profile.printPlan.map(String) : [],
+    printPlanCursor: legacyMake ? 0 : Math.max(0, Number(profile.printPlanCursor) || 0),
     printPlanDoneCount: Math.max(0, Number(profile.printPlanDoneCount) || 0),
-    nextRunAt: String(profile.nextRunAt || '')
+    nextRunAt: legacyMake ? '' : String(profile.nextRunAt || '')
   };
 }
 

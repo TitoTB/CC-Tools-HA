@@ -3,6 +3,28 @@ import { readConfig, writeConfig } from './storage.js';
 
 export const POINTS_SYNC_TIMEOUT_MS = 10000;
 
+// Reward publication and wallet credit are not atomic on Creality. Re-read
+// after the credit has had time to arrive; only read operations are repeated.
+export function createDeferredPointsSync({ refresh = refreshPointsFromApi, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timers = [], generation = 0;
+  function cancel() { generation++; for (const timer of timers) clearTimer(timer); timers = []; }
+  return {
+    cancel,
+    schedule(reason = 'reward:delayed') {
+      cancel();
+      const current = generation;
+      timers = [15000, 60000].map(delay => {
+        const timer = setTimer(async () => {
+          if (current !== generation) return;
+          try { await refresh({ reason: `${reason}:${delay / 1000}s` }); } catch { /* Best effort; periodic sync will retry. */ }
+        }, delay);
+        timer?.unref?.(); return timer;
+      });
+    }
+  };
+}
+export const deferredPointsSync = createDeferredPointsSync();
+
 // Updating the wallet is independent of whether the task earned a reward.
 export async function refreshPointsFromApi({
   reason = 'task',

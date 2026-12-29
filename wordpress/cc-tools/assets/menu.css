@@ -1,0 +1,7 @@
+#adminmenu #toplevel_page_cc-tools .wp-menu-image img {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+    padding-top: 7px;
+    opacity: 1;
+}

@@ -19,12 +19,16 @@ export async function scanApiFavorite(identity, post = apiPost) {
     if (!response.ok || !Array.isArray(response.result?.list)) return null;
     const count = Number(response.result.count);
     if (!Number.isInteger(count) || count < 0) return null;
+    if (!response.result.list.length) {
+      return { models: [...models.values()], identity, complete: true, emptyConfirmed: models.size === 0, channel: 'api' };
+    }
+    const previousSize = models.size;
     for (const model of response.result.list) {
       if (String(model.userId || model.userInfo?.userId) !== identity.userId || !/^[a-f0-9]{24}$/i.test(String(model.id || ''))) return null;
       models.set(model.id, { modelGroupId: model.id, url: `https://www.crealitycloud.com/es/model-detail/${encodeURIComponent(model.urlAlias || model.id)}`, title: String(model.groupName || ''), ownerUserId: identity.userId, author: identity.name, authorUrl: identity.profileUrl, category: String(model.categoryName || ''), isPay: model.isPay, isCommercial: model.isCommercial });
     }
     if (models.size >= count) return { models: [...models.values()], identity, complete: true, emptyConfirmed: count === 0, channel: 'api' };
-    if (response.result.list.length < 12) return null;
+    if (models.size === previousSize) return null;
   }
   return null;
 }

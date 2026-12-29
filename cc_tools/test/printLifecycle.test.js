@@ -131,3 +131,80 @@ test('no elimina un trabajo realmente activo ni borra un envío diferente', () =
   assert.equal(await settleConfirmedPrintIntent(pending, terminal, { directory }), true);
   assert.equal(await readPrintIntent(pending.deviceName, directory), null);
 }));
+
+const releaseNow = Date.parse(pending.startedAt) + 3600000;
+function idleWithoutJob() {
+  return { ...detail, iotAttr: [
+    { key: 'active', value: true }, { key: 'connect', value: 1 },
+    { key: 'state', value: 0, lastUpdateTs: releaseNow - 1000 },
+    { key: 'printId', value: '', lastUpdateTs: releaseNow - 1000 }
+  ] };
+}
+function trackingPost(device, calls = [], originalRecord = rawRecord) {
+  return async endpoint => {
+    calls.push(endpoint);
+    if (endpoint.endsWith('/record/detail')) return { ok: true, result: originalRecord };
+    assert.ok(endpoint.endsWith('getDeviceDetail'), 'Only read endpoints may be called when killing tracking');
+    return { ok: true, result: device };
+  };
+}
+
+test('matar proceso libera un registro huérfano solo tras confirmar inactiva y sin trabajo; no inventa éxito ni puntos', () => intentFixture(async directory => {
+  const calls = [];
+  const released = await releaseConfirmedPrintTracking(pending, { directory, parseRecord: parsePrintRecord,
+    post: trackingPost(idleWithoutJob(), calls), allowLostTracking: true, now: releaseNow });
+  assert.equal(released.outcomeUnknown, true);
+  assert.equal(released.trackingResolution.outcome, 'unknown');
+  assert.equal(released.trackingResolution.previousPrintId, pending.printId);
+  assert.equal(released.printRecord.active, true); // Preserve Creality's contradictory original record.
+  assert.equal(released.printRecord.completed, false);
+  assert.equal(released.printRecord.failed, false);
+  assert.equal(released.releasedIntent, true);
+  assert.equal(await readPrintIntent(pending.deviceName, directory), null);
+  assert.equal(released.rewardVerification, undefined);
+  assert.ok(calls.every(endpoint => /\/record\/detail$|getDeviceDetail$/.test(endpoint)));
+}));
+
+test('sin confirmación explícita no libera el seguimiento perdido aunque la impresora esté inactiva', () => intentFixture(async directory => {
+  await assert.rejects(releaseConfirmedPrintTracking(pending, { directory, parseRecord: parsePrintRecord,
+    post: trackingPost(idleWithoutJob()), now: releaseNow }), /No se ha confirmado/);
+  assert.ok(await readPrintIntent(pending.deviceName, directory));
+}));
+
+for (const [label, change] of [
+  ['imprimiendo', d => { d.iotAttr.find(a => a.key === 'state').value = 1; }],
+  ['pausada', d => { d.iotAttr.find(a => a.key === 'state').value = 5; }],
+  ['desconectada', d => { d.deviceState = -1; }],
+  ['conexión desconocida', d => { d.iotAttr = d.iotAttr.filter(a => !['active', 'connect'].includes(a.key)); }],
+  ['otro trabajo identificado', d => { d.iotAttr.find(a => a.key === 'printId').value = 'other-print'; }],
+  ['el mismo trabajo identificado', d => { d.iotAttr.find(a => a.key === 'printId').value = pending.printId; }],
+  ['otro trabajo en el detalle', d => { d.givenPrintId = 'other-print'; }],
+  ['otro dispositivo', d => { d.deviceName = 'other-printer'; }],
+  ['sin identidad de dispositivo', d => { delete d.deviceName; }],
+  ['inactiva desde antes del envío', d => { d.iotAttr.find(a => a.key === 'state').lastUpdateTs = Date.parse(pending.startedAt) - 1000; }],
+  ['identificador borrado antes del envío', d => { d.iotAttr.find(a => a.key === 'printId').lastUpdateTs = Date.parse(pending.startedAt) - 1000; }],
+  ['sin fecha de estado', d => { delete d.iotAttr.find(a => a.key === 'state').lastUpdateTs; }],
+  ['sin fecha de identidad', d => { delete d.iotAttr.find(a => a.key === 'printId').lastUpdateTs; }],
+  ['fecha futura', d => { d.iotAttr.find(a => a.key === 'state').lastUpdateTs = releaseNow + 120000; }],
+  ['idleState incompatible', d => { d.idleState = 1; }]
+]) test(`matar proceso mantiene la protección con ${label}`, () => intentFixture(async directory => {
+  const device = idleWithoutJob(); change(device);
+  await assert.rejects(releaseConfirmedPrintTracking(pending, { directory, parseRecord: parsePrintRecord,
+    post: trackingPost(device), allowLostTracking: true, now: releaseNow }), { code: 'FINISH_PRINT_SUBMISSION_UNCERTAIN' });
+  assert.ok(await readPrintIntent(pending.deviceName, directory));
+}));
+
+test('matar proceso no libera un envío reciente ni un registro de otra impresión', () => intentFixture(async directory => {
+  const options = { directory, parseRecord: parsePrintRecord, post: trackingPost(idleWithoutJob()), allowLostTracking: true };
+  await assert.rejects(releaseConfirmedPrintTracking(pending, { ...options, now: Date.parse(pending.startedAt) + 30000 }), /Espera dos minutos/);
+  await assert.rejects(releaseConfirmedPrintTracking(pending, { ...options, now: releaseNow,
+    post: trackingPost(idleWithoutJob(), [], { ...rawRecord, gcodeId: 'other-gcode' }) }), /no corresponde/);
+  assert.ok(await readPrintIntent(pending.deviceName, directory));
+}));
+
+test('un fallo de consulta mantiene el seguimiento y su envío guardado', () => intentFixture(async directory => {
+  await assert.rejects(releaseConfirmedPrintTracking(pending, { directory, parseRecord: parsePrintRecord, allowLostTracking: true, now: releaseNow,
+    post: async endpoint => endpoint.endsWith('/record/detail') ? { ok: true, result: rawRecord } : { ok: false, reason: 'NETWORK_ERROR' }
+  }), /No se ha confirmado/);
+  assert.ok(await readPrintIntent(pending.deviceName, directory));
+}));

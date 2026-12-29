@@ -237,6 +237,11 @@ function hasStandaloneSecurityText(title, bodyText) {
 
 export async function diagnoseTaskError(error, page, observer, fallback = {}) {
   if (error?.diagnostic) return error.diagnostic;
+  if (error?.code === 'FLOWSLICER_ARCHIVE_INVALID' && error.technical && typeof error.technical === 'object') {
+    return diagnostic(error.code, 'technical', false, error.message, {
+      url: error.design?.url || fallback.url || '', technical: error.technical
+    });
+  }
   const text = errorTechnicalText(error);
   if (error?.code === 'DISPLAY_UNAVAILABLE' || /without having an? XServer|Missing X server|Missing X server or \$DISPLAY/i.test(text)) {
     return diagnostic('DISPLAY_UNAVAILABLE', 'browser', false,
@@ -552,7 +557,10 @@ function compactTechnical(value) {
 }
 
 function errorTechnicalText(error) {
-  const message = error?.technical || error?.message || String(error);
+  let message = error?.technical || error?.message || String(error);
+  if (typeof message === 'object') {
+    try { message = JSON.stringify(message); } catch { message = error?.message || String(error); }
+  }
   const stack = error?.stack && !String(error.stack).includes(String(message))
     ? error.stack
     : error?.stack || '';

@@ -47,6 +47,8 @@ import { readCrealityProfile } from './crealityProfile.js';
 import { startDesignMetadataRepair, stopDesignMetadataRepair } from './designMetadataRepair.js';
 import { readFavoriteProfile } from './crealityFavoriteProfile.js';
 import { DEFAULT_FAVORITE_PROFILE, normalizeFavoriteProfiles, parseFavoriteProfileUrl } from './favoriteProfiles.js';
+import { communityService } from './community.js';
+import { effectiveFavoriteProfiles, removesCommunityPriority } from './communityProfiles.js';
 import {
   favoriteProfilesRefreshRunning,
   queueFavoriteProfileSync,
@@ -173,16 +175,20 @@ app.post('/api/points/refresh', async (req, res) => {
       const page = context.pages()[0] || await context.newPage();
       return readPointsSummary(page, { timezone, fullHistory });
     });
+    const freshConfig = await readConfig();
+    if (Date.parse(freshConfig.points?.updatedAt || '') > Date.parse(snapshot.updatedAt || '')) {
+      return res.json({ ok: true, points: freshConfig.points, error: '' });
+    }
     const currentPoints = fullHistory && snapshot.historyComplete !== true
-      ? { ...config.points, historyComplete: false }
-      : config.points;
-    config.points = mergePointsState(currentPoints, snapshot, {
+      ? { ...freshConfig.points, historyComplete: false }
+      : freshConfig.points;
+    freshConfig.points = mergePointsState(currentPoints, snapshot, {
       replaceTransactions: fullHistory && snapshot.historyComplete === true
     });
-    await writeConfig(config);
+    await writeConfig(freshConfig);
     res.json({
       ok: snapshot.status === 'current',
-      points: config.points,
+      points: freshConfig.points,
       error: snapshot.status === 'current' ? '' : (snapshot.error || 'POINTS_UNAVAILABLE')
     });
   } catch (error) {
@@ -453,7 +459,7 @@ app.delete('/api/creality/favorites/:userId', async (req, res) => {
   config.crealityFavorites = normalizeFavoriteProfiles(config.crealityFavorites)
     .filter((profile) => profile.userId !== userId);
   await writeConfig(config);
-  await deactivateFavoriteProfile(userId);
+  if (!effectiveFavoriteProfiles(config).some(p => p.userId === userId)) await deactivateFavoriteProfile(userId);
   return res.json({ ok: true, favorites: config.crealityFavorites });
 });
 
@@ -500,8 +506,10 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
     const task = config.tasks.finishPrint;
     const profiles = normalizeFinishPrintProfiles(task);
     const statuses = await readPrinterStatuses(finishPrintKnownPrinters(profiles, task), { pendingPrint: task.pendingVerification });
+    const { personalFavoritePrints } = await import('./favoritePrintCatalog.js');
     let changed = false;
     for (const status of statuses) {
+      status.favoritePrintSelections = personalFavoritePrints(config, status.deviceName);
       const profile = profiles.find((item) => item.printerName === status.printerName
         || (item.printerDeviceName && item.printerDeviceName === status.deviceName));
       if (profile) {
@@ -595,9 +603,13 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       }
       const profile = normalizeFinishPrintProfiles(config.tasks.finishPrint)
         .find((item) => item.id === pending.printerProfileId || item.printerName === pending.printerName);
+      const deviceName = pending.deviceName || profile?.printerDeviceName || '';
+      if (req.body?.deviceName && req.body.deviceName !== deviceName) {
+        return res.status(409).json({ ok: false, error: 'FINISH_PRINT_PROCESS_CHANGED', message: 'La impresora del seguimiento ha cambiado. Actualiza Mis impresoras.' });
+      }
       const released = await releaseConfirmedPrintTracking({ ...pending,
-        deviceName: pending.deviceName || profile?.printerDeviceName || ''
-      }, { parseRecord: parsePrintRecord });
+        deviceName
+      }, { parseRecord: parsePrintRecord, allowLostTracking: req.body?.confirmLostTracking === true });
       const latestConfig = await readConfig();
       if (latestConfig.tasks.finishPrint.pendingVerification?.printId !== pending.printId) {
         return res.status(409).json({ ok: false, error: 'FINISH_PRINT_PROCESS_CHANGED', message: 'El seguimiento ha cambiado. Actualiza Mis impresoras.' });
@@ -607,7 +619,9 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
       task.pendingVerification = null;
       task.lastRunAt = finishedAt;
       task.lastStatus = 'cancelled';
-      task.lastMessage = `Proceso de impresión eliminado manualmente: ${pending.file?.name || pending.printId}.`;
+      task.lastMessage = released.outcomeUnknown
+        ? `Seguimiento eliminado manualmente; resultado de impresión desconocido: ${pending.file?.name || pending.printId}.`
+        : `Proceso de impresión eliminado manualmente: ${pending.file?.name || pending.printId}.`;
       await writeConfig(latestConfig);
       await appendRun({
         taskId: 'finishPrint',
@@ -619,6 +633,8 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
           controlAction: 'kill',
           execution: released.execution,
           printRecord: released.printRecord,
+          trackingResolution: released.trackingResolution,
+          outcomeUnknown: released.outcomeUnknown,
           printPhase: 'result',
           rewardVerification: { status: 'unverified' },
           releasedIntent: released.releasedIntent,
@@ -628,7 +644,7 @@ app.post('/api/tasks/finish-print/control', async (req, res) => {
           file: pending.file || {}
         }
       });
-      return res.json({ ok: true, action, printerName, killed: true, releasedPending: true });
+      return res.json({ ok: true, action, printerName, killed: true, releasedPending: true, outcomeUnknown: released.outcomeUnknown, message: task.lastMessage });
     }
     const profiles = normalizeFinishPrintProfiles(config.tasks.finishPrint);
     const result = await controlPrinter({
@@ -752,12 +768,63 @@ function finishPrintKnownPrinters(profiles, task = {}) {
   }));
 }
 
+app.post('/api/tasks/finish-print/favorites', async (req, res) => {
+  try {
+    const { ensureTaskApiSession } = await import('./taskSession.js');
+    const { readFavoritePrintCatalog, personalFavoritePrints } = await import('./favoritePrintCatalog.js');
+    const config = await readConfig(); await ensureTaskApiSession(config);
+    const deviceName = String(req.body?.deviceName || '');
+    const catalog = await readFavoritePrintCatalog(deviceName, { config, page: req.body?.page, sort: req.body?.sort, direction: req.body?.direction, refresh: req.body?.refresh === true });
+    res.json({ ok: true, ...catalog, selected: personalFavoritePrints(config, deviceName) });
+  } catch (error) { res.status(409).json({ ok: false, error: error.code || 'FAVORITE_PRINT_CATALOG_UNAVAILABLE', message: error.message }); }
+});
+
+app.patch('/api/tasks/finish-print/favorites', async (req, res) => {
+  try {
+    const { ensureTaskApiSession } = await import('./taskSession.js');
+    const { favoritePrinterKey, favoriteSelectionKey, validateFavoritePrint } = await import('./favoritePrintCatalog.js');
+    const config = await readConfig(); await ensureTaskApiSession(config);
+    const deviceName = String(req.body?.deviceName || ''), input = req.body?.selected;
+    if (!deviceName || !Array.isArray(input) || input.length > 50) throw new Error('Selecciona como máximo 50 diseños por impresora.');
+    const selected = new Map();
+    for (const row of input) {
+      const validated = await validateFavoritePrint(row, deviceName, { config });
+      selected.set(favoriteSelectionKey(validated), { ...validated, quantity: Math.min(99, Math.max(1, Number(row.quantity) || 1)) });
+    }
+    config.favoritePrintSelections ||= {};
+    config.favoritePrintSelections[favoritePrinterKey(deviceName)] = [...selected.values()];
+    await writeConfig(config);
+    res.json({ ok: true, selected: [...selected.values()] });
+  } catch (error) { res.status(409).json({ ok: false, error: error.code || 'FAVORITE_PRINT_SELECTION_INVALID', message: error.message }); }
+});
+
+app.post('/api/tasks/finish-print/flow-profile', async (req, res) => {
+  try {
+    const { ensureTaskApiSession } = await import('./taskSession.js');
+    const { inspectFlowProfile } = await import('./flowSlicerApi.js');
+    await ensureTaskApiSession(await readConfig());
+    const profile = await inspectFlowProfile({ url: req.body?.url, plateIndex: req.body?.plateIndex || 1 }, String(req.body?.printer?.deviceName || req.body?.printer?.printerDeviceName || ''));
+    res.json({ ok: true, profile });
+  } catch (error) { res.status(409).json({ ok: false, error: error.code || 'FLOWSLICER_PROFILE_UNAVAILABLE', message: error.message }); }
+});
+
 app.post('/api/tasks/finish-print/run-selected', async (req, res) => {
   try {
+    let flowSlicer = req.body?.flowSlicer;
+    if (req.body?.favoriteKey) {
+      const { ensureTaskApiSession } = await import('./taskSession.js');
+      const { personalFavoritePrints, favoriteSelectionKey, validateFavoritePrint } = await import('./favoritePrintCatalog.js');
+      const config = await readConfig(); await ensureTaskApiSession(config);
+      const deviceName = String(req.body?.printer?.deviceName || '');
+      const selected = personalFavoritePrints(config, deviceName).find(row => favoriteSelectionKey(row) === req.body.favoriteKey);
+      if (!selected) throw new Error('Elige un diseño de tu selección personal de favoritos.');
+      flowSlicer = await validateFavoritePrint(selected, deviceName, { config });
+    }
     const result = await runTaskNow('finishPrint', 'manual', {
       finishPrintSelection: {
         printer: req.body?.printer,
-        file: req.body?.file
+        file: req.body?.file,
+        flowSlicer
       }
     });
     res.json({ ok: true, ...result });
@@ -840,9 +907,35 @@ app.get('/api/schedule/preview', async (req, res) => {
   });
 });
 
-app.patch('/api/config', async (req, res) => {
+app.post('/api/settings/language', async (req, res) => {
+  const { language, detectedLanguage } = req.body || {};
+  if (!['auto', 'es', 'en'].includes(language) || !['es', 'en'].includes(detectedLanguage)) {
+    return res.status(400).json({ ok: false, error: 'INVALID_LANGUAGE', message: 'Selecciona un idioma válido.' });
+  }
   const config = await readConfig();
+  config.interface = { language, detectedLanguage };
+  await writeConfig(config);
+  return res.json({ ok: true, interface: config.interface });
+});
+
+app.post('/api/community', async (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ ok: false, error: 'COMMUNITY_INVALID_REQUEST', message: 'Indica si quieres activar o desactivar la comunidad.' });
+  try {
+    const community = await communityService.toggle(req.body.enabled);
+    return res.json({ ok: true, community });
+  } catch (error) {
+    return res.status(409).json({ ok: false, error: error.code || 'COMMUNITY_ERROR', message: error.message });
+  }
+});
+
+app.patch('/api/config', async (req, res) => {
+  let config = await readConfig();
   const input = req.body || {};
+  if (config.community.enabled && removesCommunityPriority(input)) {
+    if (input.confirmCommunityLeave !== true) return res.status(409).json({ ok: false, error: 'COMMUNITY_LEAVE_CONFIRMATION_REQUIRED', message: 'Desmarcar la prioridad de favoritos implica salir de la comunidad.' });
+    await communityService.toggle(false);
+    config = await readConfig();
+  }
   let timezoneChanged = false;
   let setupCompletedNow = false;
 
@@ -1109,7 +1202,7 @@ app.patch('/api/config', async (req, res) => {
 
   await writeConfig(config);
   if (setupCompletedNow) {
-    queueFavoriteProfilesFullRefresh(normalizeFavoriteProfiles(config.crealityFavorites), { source: 'schedule' })
+    queueFavoriteProfilesFullRefresh(effectiveFavoriteProfiles(config).filter(p => !p.isCommunity), { source: 'schedule' })
       .catch((error) => console.error('[favorites] initial refresh:', error.message));
   }
   const runs = await readRuns();
@@ -1191,7 +1284,7 @@ app.get('/api/designs', async (req, res) => {
     favoriteAuthor: String(req.query.favoriteAuthor || 'all'),
     timezone: config.timezone || 'Europe/Madrid'
   };
-  const allDesigns = (await readDesigns()).filter((design) => design.indexedOnly !== true);
+  const allDesigns = (await readDesigns()).filter((design) => design.indexedOnly !== true || design.makeCompleted === true);
   const designs = sortDesigns(filterDesigns(allDesigns, query, filters), sorting.key, sorting.direction);
   const totalPages = Math.max(1, Math.ceil(designs.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1446,6 +1539,7 @@ startScheduler();
 startFinishPrintMonitor();
 startCommentRewardMonitor();
 startFavoriteModelIndex();
+communityService.start();
 startDesignMetadataRepair();
 
 const server = app.listen(port, host, () => {
@@ -1458,6 +1552,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     stopFinishPrintMonitor();
     stopCommentRewardMonitor();
     stopFavoriteModelIndex();
+    communityService.stop();
     stopDesignMetadataRepair();
     await shutdownBrowser();
     server.close(() => process.exit(0));
@@ -1974,10 +2069,21 @@ async function applyFinishPrintProfilesConfig(config, input) {
     id: String(profile?.id || `printer-${index + 1}`)
   }));
   const profiles = normalizeFinishPrintProfiles({ printerProfiles: requested });
+  if (profiles.some(p => p.printSource === 'flowslicer' && !p.flowProfiles.length)) return { error: 'FLOWSLICER_PROFILE_REQUIRED' };
+  const { personalFavoritePrints } = await import('./favoritePrintCatalog.js');
+  for (const profile of profiles) {
+    if (profile.printSource !== 'favorites') continue;
+    if (profile.scheduleType !== 'make') {
+      profile.flowProfiles = personalFavoritePrints(config, profile.printerDeviceName)
+        .filter(row => profile.flowProfiles.some(p => p.profileId === row.profileId && p.plateIndex === row.plateIndex))
+        .map(row => ({ ...row, quantity: Math.min(99, Math.max(1, Number(profile.flowProfiles.find(p => p.profileId === row.profileId && p.plateIndex === row.plateIndex)?.quantity) || row.quantity || 1)) }));
+      if (!profile.flowProfiles.length) return { error: 'FAVORITE_PRINT_NO_DESIGNS', message: 'Selecciona diseños con el corazón amarillo antes de programar.' };
+    }
+  }
   if (profiles.some((profile) => !profile.printerName)) {
     return { error: 'FINISH_PRINT_PRINTER_REQUIRED' };
   }
-  const printerNames = profiles.map((profile) => profile.printerName).filter(Boolean);
+  const printerNames = profiles.map((profile) => `${profile.printerDeviceName || profile.printerName}:${profile.scheduleType}`);
   if (new Set(printerNames).size !== printerNames.length) {
     return { error: 'FINISH_PRINT_PRINTER_DUPLICATE' };
   }
@@ -1991,9 +2097,15 @@ async function applyFinishPrintProfilesConfig(config, input) {
     const selectionChanged = !previousProfile
       || previousProfile.printerName !== profile.printerName
       || previousProfile.printMode !== profile.printMode
+      || previousProfile.printSource !== profile.printSource
+      || previousProfile.scheduleType !== profile.scheduleType
+      || JSON.stringify(previousProfile.flowProfiles || []) !== JSON.stringify(profile.flowProfiles)
       || JSON.stringify(previousProfile.cloudFiles || []) !== JSON.stringify(profile.cloudFiles)
       || JSON.stringify(previousProfile.cloudFileRecords || []) !== JSON.stringify(profile.cloudFileRecords);
     if (selectionChanged) {
+      profile.flowCursor = 0;
+      profile.makeAuthorQueue = [];
+      profile.makeNextDuration = 'short';
       profile.shuffleBag = buildPrintShuffleBag(profile);
       profile.shuffleBagCursor = 0;
     }

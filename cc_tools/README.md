@@ -2,7 +2,11 @@
 
 Automatiza tareas de Creality Cloud desde Home Assistant y administra su ejecución mediante una interfaz web propia.
 
-La versión **1.0.49** utiliza API-first e incorpora **Añadir a la colección**, con programación, prioridad de autores favoritos y comprobación de recompensas. El navegador se conserva como respaldo y para accesos interactivos.
+La versión **1.0.65** incorpora impresión desde perfiles compatibles mediante **FlowSlicer**, **Programación Make**, **Comunidad** voluntaria y la interfaz **español/inglés**. Mantiene el enfoque API-first y el navegador como respaldo y para accesos interactivos.
+
+FlowSlicer admite inicialmente **Ender-3 V3 (F001), boquilla de 0,4 mm y PLA**. Biblioteca y Favoritos están disponibles en Mis impresoras y Programar impresiones. Las nuevas programaciones Make usan diseños ajenos aún no valorados, de más de 15 y menos de 90 minutos, y califican con cinco estrellas tras confirmar su finalización. Los puntos se verifican por separado.
+
+Activa Comunidad desde el corazón de la cabecera si deseas compartir tu perfil y utilizar el directorio comunitario. El idioma puede cambiarse en **Ajustes > Sesión > Idioma**. Las instalaciones existentes conservan sus datos y requieren activar expresamente las nuevas funciones.
 
 Consulta la pestaña **Documentación** para revisar la zona horaria y completar el asistente de puesta en marcha.
 

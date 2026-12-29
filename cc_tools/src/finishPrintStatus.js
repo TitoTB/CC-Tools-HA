@@ -96,6 +96,8 @@ export function parsePrinterTelemetry(printer, attributesPayload, timeseriesPayl
     printerName: printer.name,
     deviceId: printer.deviceId || '',
     deviceName: printer.deviceName || '',
+    printerInterName: printer.printerInterName || '',
+    deviceType: printer.deviceType ?? null,
     telemetryId: printer.telemetryId || '',
     model: printer.model || '',
     imageUrl: printer.imageUrl || '',

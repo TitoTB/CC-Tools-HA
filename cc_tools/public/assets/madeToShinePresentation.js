@@ -1,3 +1,4 @@
+import { t, html, getLocale } from './i18n.js';
 const roundDay = time => new Date(Number(time) + 8 * 3600000).toISOString().slice(0, 10);
 export function shineDailyDrawCount(state = {}, now = Date.now()) {
   const today = roundDay(now);

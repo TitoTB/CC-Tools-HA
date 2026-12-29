@@ -26,7 +26,7 @@ export function sortDesignsByActivity(designs = []) {
 
 export function normalizeDesignSort(key, direction) {
   return {
-    key: ['date', 'title', 'author', 'category', 'like', 'collection', 'comment', 'boost'].includes(key) ? key : 'date',
+    key: ['date', 'title', 'author', 'category', 'like', 'collection', 'comment', 'boost', 'make'].includes(key) ? key : 'date',
     direction: direction === 'asc' ? 'asc' : 'desc'
   };
 }
@@ -56,6 +56,7 @@ function sortValue(design, key) {
   if (key === 'collection') return design?.collectionCompleted === true ? 1 : 0;
   if (key === 'comment') return design?.commentCompleted === true ? 1 : 0;
   if (key === 'boost') return Math.max(0, Number(design?.boostCount) || 0);
+  if (key === 'make') return design?.makeCompleted === true ? Number(design.makeScore) || 1 : 0;
   return '';
 }
 

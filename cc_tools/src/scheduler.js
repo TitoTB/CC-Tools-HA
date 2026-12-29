@@ -8,6 +8,7 @@ import { diagnoseTaskError, normalizeCaughtError } from './crealityDiagnostics.j
 import { mergePointsState, pointsSummaryFromResult } from './pointsCounter.js';
 import { POINTS_SYNC_TIMEOUT_MS, refreshPointsFromApi } from './pointsSync.js';
 import { applyStartedVirtualPrint, manualVirtualPrintConfig, startVirtualPrint } from './finishPrintTask.js';
+import { cancelFlowPreparations } from './flowSlicerApi.js';
 import { isFinishPrintStartRun } from './finishPrintSelection.js';
 import { finishPrintSlotMinutes } from './finishPrintSchedule.js';
 import {
@@ -109,13 +110,15 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
       if (preparationCancelled || runToken !== activeRunToken || cancellationRequest?.taskId === taskId) {
         throw Object.assign(new Error('La preparación de la tarea se ha cancelado.'), { code: 'TASK_CANCELLED' });
       }
-      return executeTask(taskId, taskConfig, { ...options, executionSource: source }, config);
+      return executeTask(taskId, taskConfig, { ...options, executionSource: source, assertActive: () => {
+        if (preparationCancelled || runToken !== activeRunToken || cancellationRequest?.taskId === taskId) throw Object.assign(new Error('La preparación de la tarea se ha cancelado.'), { code: 'TASK_CANCELLED' });
+      } }, config);
     })(),
       {
         timeoutMs,
         taskId,
         source,
-        onTimeout: () => { preparationCancelled = true; return abortAutomationBrowser(); }
+        onTimeout: () => { preparationCancelled = true; cancelFlowPreparations(); return abortAutomationBrowser(); }
       }
     );
     const serviceFailure = transientCrealityServiceFailure(result.details?.incident);
@@ -422,6 +425,7 @@ export function schedulerState() {
 export async function cancelRunningTask(reason = 'manual', timeoutMs = 10000) {
   if (!running) return { cancelled: false, taskId: '' };
   const taskId = runningTask;
+  cancelFlowPreparations();
   cancellationRequest = {
     taskId,
     reason: String(reason || 'manual'),
@@ -898,6 +902,7 @@ async function recoverExpiredSchedulerRun(now = new Date()) {
     ? Math.max(0, Math.round((now.getTime() - Date.parse(runningStartedAt)) / 1000))
     : 0;
   console.warn(`[scheduler] Liberando ejecución bloqueada: ${taskDisplayName(staleTask)} · ${elapsedSeconds} s`);
+  cancelFlowPreparations();
   await abortAutomationBrowser().catch((error) => {
     console.error('[scheduler] No se pudo cerrar Chromium al liberar la ejecución bloqueada:', error?.message || String(error));
   });
@@ -1214,7 +1219,7 @@ function executeTask(taskId, taskConfig, options, config) {
   if (taskId === 'finishPrint') {
     return browserResult(startVirtualPrint(options.finishPrintSelection
       ? manualVirtualPrintConfig(taskConfig, options.finishPrintSelection)
-      : taskConfig));
+      : taskConfig, { assertActive: options.assertActive }));
   }
   if (taskId === 'modelDownloads') return browserResult(runModelDownloads(taskConfig, ownershipOptions));
   if (taskId === 'comments') return browserResult(runModelComment(taskConfig, ownershipOptions));

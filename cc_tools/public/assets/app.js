@@ -1,5 +1,11 @@
+import { t, html, getLocale, getLanguage, detectLanguage, configureLanguage, initializeI18n } from './i18n.js';
+initializeI18n();
+import { chooseFavoriteDesigns } from './favoritePrintUi.js';
 import { renderMadeToShine } from './madeToShineUi.js';
+import { createCommunityUi, communityCard, effectiveFavoriteAuthors } from './communityUi.js';
 const state = {
+  finishPrintSources: {},
+  finishPrintFavorites: {},
   config: null,
   scheduler: { running: false, runningTask: '' },
   nextExecutions: {},
@@ -52,7 +58,7 @@ const state = {
     selected: []
   },
   shopCatalog: [],
-  shopRegions: [{ code: 'ES', name: 'España', area: 'Europe', imageUrl: '' }],
+  shopRegions: [{ code: 'ES', name: t('España'), area: 'Europe', imageUrl: '' }],
   shopRegionsLoaded: false,
   shopCatalogLoading: false,
   shopOrdersLoading: false,
@@ -77,6 +83,7 @@ const fields = {
   windowStart: $('#window-start'),
   windowEnd: $('#window-end'),
   sessionTimezone: $('#session-timezone'),
+  sessionLanguage: $('#session-language'),
   sessionAutoLogin: $('#session-auto-login'),
   crealityDailyBadge: $('#creality-daily-badge'),
   finishPrintLastRun: $('#finish-print-last-run'),
@@ -256,6 +263,38 @@ document.addEventListener('keydown', (event) => {
   fields.crealityUserAvatar.focus();
 });
 
+const communityUi = createCommunityUi({ getConfig: () => state.config, api, refresh,
+  onJoined: () => launchWizardConfetti($('#community-confetti')) });
+const communityPriorityFields = {
+  modelDownloads: fields.modelsPrioritizeFavorites,
+  comments: fields.commentsPrioritizeFavorites,
+  modelLikes: fields.likesPrioritizeFavorites,
+  modelCollections: fields.collectionsPrioritizeFavorites,
+  modelBoosts: fields.boostsFavoritesOnly
+};
+for (const input of Object.values(communityPriorityFields)) {
+  input.addEventListener('change', async () => {
+    if (!input.checked && state.config?.community?.enabled) {
+      if (!confirmCommunityLeave()) { input.checked = true; return; }
+      const controls = [...Object.values(communityPriorityFields),
+        ...['models', 'comments', 'likes', 'collections', 'boosts'].map(name => $(`#save-${name}-config`))].filter(Boolean);
+      const disabled = controls.map(control => control.disabled);
+      controls.forEach(control => { control.disabled = true; });
+      try {
+        // Membership is independent of saving this tool's schedule. Avoid a full
+        // refresh here so unrelated, unsaved form edits remain untouched.
+        if (await communityUi.change(false, { refreshConfig: false })) {
+          renderFavoriteProfiles(state.config.crealityFavorites || []);
+        } else {
+          input.checked = true;
+          toast(t('No se pudo desactivar la comunidad. Inténtalo de nuevo.'));
+        }
+      } finally {
+        controls.forEach((control, index) => { control.disabled = disabled[index]; });
+      }
+    }
+  });
+}
 await refresh();
 setInterval(() => {
   refreshLiveCounters().catch(() => {});
@@ -366,8 +405,8 @@ document.addEventListener('keydown', (event) => {
 });
 fields.programPointsShopGoal.addEventListener('click', async () => {
   const product = state.shopCatalog.find((item) => item.id === state.selectedShopProductId);
-  if (!product) return toast('Selecciona primero tu objetivo.');
-  if (!state.selectedShopRegion) return toast('Selecciona primero tu región.');
+  if (!product) return toast(t('Selecciona primero tu objetivo.'));
+  if (!state.selectedShopRegion) return toast(t('Selecciona primero tu región.'));
   const region = state.shopRegions.find((item) => item.code === state.selectedShopRegion);
   fields.programPointsShopGoal.disabled = true;
   const result = await api('/api/shop/goal', {
@@ -381,7 +420,7 @@ fields.programPointsShopGoal.addEventListener('click', async () => {
   state.config.shopGoal = result.goal;
   renderShopGoal(result.goal);
   renderPointsCounter(state.config.points || {});
-  toast('Canje automático programado.');
+  toast(t('Canje automático programado.'));
 });
 fields.pointsShopProductPreview.addEventListener('click', async (event) => {
   const cancelButton = event.target.closest('[data-cancel-shop-goal]');
@@ -395,7 +434,7 @@ fields.pointsShopProductPreview.addEventListener('click', async (event) => {
   state.config.shopGoal = result.goal;
   renderShopGoal(result.goal);
   renderPointsCounter(state.config.points || {});
-  toast('Programación del canje eliminada.');
+  toast(t('Programación del canje eliminada.'));
 });
 fields.pointsShopOrdersList.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-archive-shop-order], [data-dismiss-shop-order]');
@@ -413,7 +452,7 @@ fields.pointsShopOrdersList.addEventListener('click', async (event) => {
   }
   state.config.shopOrders = result.orders;
   renderShopOrders(result.orders);
-  toast(dismissing ? 'Pedido eliminado del seguimiento.' : 'Pedido archivado.');
+  toast(dismissing ? t('Pedido eliminado del seguimiento.') : t('Pedido archivado.'));
 });
 
 fields.refreshShopOrders.addEventListener('click', () => {
@@ -430,7 +469,7 @@ async function openPointsHistory() {
 
 async function refreshShopOrders({ force = false, announce = false } = {}) {
   if (state.shopOrdersLoading) {
-    if (announce) toast('Ya se están actualizando los pedidos.');
+    if (announce) toast(t('Ya se están actualizando los pedidos.'));
     return false;
   }
   state.shopOrdersLoading = true;
@@ -447,10 +486,10 @@ async function refreshShopOrders({ force = false, announce = false } = {}) {
       if (announce) toast(errorMessage(result.error, result));
       return false;
     }
-    if (announce) toast('Pedidos actualizados.');
+    if (announce) toast(t('Pedidos actualizados.'));
     return true;
   } catch (error) {
-    if (announce) toast('No se pudieron actualizar los pedidos.');
+    if (announce) toast(t('No se pudieron actualizar los pedidos.'));
     return false;
   } finally {
     state.shopOrdersLoading = false;
@@ -471,7 +510,7 @@ async function loadShopCatalog({ force = false, preferredProduct = null } = {}) 
   const keepVisibleProduct = preferredProduct
     || state.shopCatalog.find((item) => item.id === state.selectedShopProductId)
     || null;
-  if (!keepVisibleProduct) fields.pointsShopProduct.innerHTML = '<option value="">Consultando la tienda...</option>';
+  if (!keepVisibleProduct) fields.pointsShopProduct.innerHTML = html('<option value="">Consultando la tienda...</option>');
   try {
     const catalogUrl = `/api/shop/catalog?region=${encodeURIComponent(state.selectedShopRegion || 'ES')}`;
     const browserWaitDeadline = Date.now() + 2 * 60 * 1000;
@@ -479,10 +518,10 @@ async function loadShopCatalog({ force = false, preferredProduct = null } = {}) 
     while (!fields.pointsHistoryModal.hidden) {
       result = await api(catalogUrl);
       if (result.error !== 'BROWSER_BUSY') break;
-      if (!keepVisibleProduct) fields.pointsShopProduct.innerHTML = '<option value="">Esperando al navegador...</option>';
+      if (!keepVisibleProduct) fields.pointsShopProduct.innerHTML = html('<option value="">Esperando al navegador...</option>');
       if (Date.now() >= browserWaitDeadline) {
         renderShopGoal(state.config?.shopGoal || {});
-        toast('El navegador sigue ocupado. Vuelve a abrir el selector cuando termine la ejecución en curso.');
+        toast(t('El navegador sigue ocupado. Vuelve a abrir el selector cuando termine la ejecución en curso.'));
         return false;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -507,12 +546,12 @@ async function loadShopCatalog({ force = false, preferredProduct = null } = {}) 
     if (!keepVisibleProduct && !state.selectedShopProductId && storedId) state.selectedShopProductId = storedId;
     renderShopGoal(state.config?.shopGoal || {});
     toast(keepVisibleProduct && !equivalentProduct
-      ? 'El objetivo seleccionado no está disponible en esta región.'
-      : `${state.shopCatalog.length} objetivos disponibles.`);
+      ? t('El objetivo seleccionado no está disponible en esta región.')
+      : t`${state.shopCatalog.length} objetivos disponibles.`);
     return true;
   } catch (error) {
     renderShopGoal(state.config?.shopGoal || {});
-    toast(error?.message || 'No se pudo consultar la tienda de Creality Cloud.');
+    toast(error?.message || t('No se pudo consultar la tienda de Creality Cloud.'));
     return false;
   } finally {
     state.shopCatalogLoading = false;
@@ -545,7 +584,7 @@ async function refreshPointsHistory(showToast = false, fullHistory = false) {
     renderPointsCounter(result.points);
     renderPointsHistory(result.points);
   }
-  if (showToast) toast(result.ok ? 'Historial de puntos actualizado.' : `No se pudo actualizar el historial: ${errorMessage(result.error, result)}`);
+  if (showToast) toast(result.ok ? t('Historial de puntos actualizado.') : t`No se pudo actualizar el historial: ${errorMessage(result.error, result)}`);
 }
 
 fields.healthSummary.addEventListener('click', async (event) => {
@@ -558,7 +597,7 @@ fields.healthSummary.addEventListener('click', async (event) => {
     toast(errorMessage(result.error, result));
     return;
   }
-  toast(result.message || 'Automatizaciones reactivadas.');
+  toast(result.message || t('Automatizaciones reactivadas.'));
   await refresh();
 });
 
@@ -588,18 +627,18 @@ fields.favoriteProfilesList.addEventListener('click', async (event) => {
   }
   state.config.crealityFavorites = result.favorites;
   renderFavoriteProfiles(result.favorites);
-  toast('Perfil eliminado de favoritos.');
+  toast(t('Perfil eliminado de favoritos.'));
 });
 
 fields.crealityEnabled.addEventListener('change', async () => {
   if (await saveConfig({ includeCreality: true })) {
-    toast(fields.crealityEnabled.checked ? 'Check-in diario activado.' : 'Check-in diario desactivado.');
+    toast(fields.crealityEnabled.checked ? t('Check-in diario activado.') : t('Check-in diario desactivado.'));
   }
 });
 
 fields.finishPrintEnabled.addEventListener('change', async () => {
   if (await saveConfig({ includeFinishPrint: true })) {
-    toast(fields.finishPrintEnabled.checked ? 'Envío de impresiones activado.' : 'Envío de impresiones desactivado.');
+    toast(fields.finishPrintEnabled.checked ? t('Envío de impresiones activado.') : t('Envío de impresiones desactivado.'));
   }
 });
 
@@ -609,29 +648,29 @@ fields.modelsEnabled.addEventListener('change', async () => {
     fields.collectionsEnabled.checked = false;
   }
   if (await saveConfig({ includeModels: true })) {
-    toast(fields.modelsEnabled.checked ? 'Descarga de diseños activada.' : 'Descarga de diseños desactivada.');
+    toast(fields.modelsEnabled.checked ? t('Descarga de diseños activada.') : t('Descarga de diseños desactivada.'));
   }
 });
 
 fields.likesEnabled.addEventListener('change', async () => {
   if (fields.likesEnabled.checked && !fields.modelsEnabled.checked) {
     fields.likesEnabled.checked = false;
-    toast('Activa primero la descarga de diseños.');
+    toast(t('Activa primero la descarga de diseños.'));
     return;
   }
   if (await saveConfig({ includeLikes: true })) {
-    toast(fields.likesEnabled.checked ? 'Me gusta activado.' : 'Me gusta desactivado.');
+    toast(fields.likesEnabled.checked ? t('Me gusta activado.') : t('Me gusta desactivado.'));
   }
 });
 
 fields.collectionsEnabled.addEventListener('change', async () => {
   if (fields.collectionsEnabled.checked && !fields.modelsEnabled.checked) {
     fields.collectionsEnabled.checked = false;
-    toast('Activa primero la descarga de diseños.');
+    toast(t('Activa primero la descarga de diseños.'));
     return;
   }
   if (await saveConfig({ includeCollections: true })) {
-    toast(fields.collectionsEnabled.checked ? 'Colecciones activadas.' : 'Colecciones desactivadas.');
+    toast(fields.collectionsEnabled.checked ? t('Colecciones activadas.') : t('Colecciones desactivadas.'));
   }
 });
 
@@ -641,7 +680,7 @@ fields.collectionsConfigModal.addEventListener('click', (event) => {
   if (event.target === fields.collectionsConfigModal) fields.collectionsConfigModal.hidden = true;
 });
 $('#save-collections-config').addEventListener('click', async () => {
-  if (await programTool(fields.collectionsEnabled, () => saveConfig({ includeCollections: true }))) toast('Colecciones programadas.');
+  if (await programTool(fields.collectionsEnabled, () => saveConfig({ includeCollections: true }))) toast(t('Colecciones programadas.'));
 });
 $('#run-collections-now').addEventListener('click', runCollectionsWithProgress);
 
@@ -666,19 +705,19 @@ $('#open-finish-print-config').addEventListener('click', async () => {
     renderFinishPrinterProfiles();
     loadFinishPrinterStatuses();
   } catch (error) {
-    toast(`No se pudo preparar la configuración: ${error.message}`);
+    toast(t`No se pudo preparar la configuración: ${error.message}`);
   }
 });
 
 fields.commentsEnabled.addEventListener('change', async () => {
   if (await saveConfig({ includeComments: true })) {
-    toast(fields.commentsEnabled.checked ? 'Comentarios activados.' : 'Comentarios desactivados.');
+    toast(fields.commentsEnabled.checked ? t('Comentarios activados.') : t('Comentarios desactivados.'));
   }
 });
 
 fields.boostsEnabled.addEventListener('change', async () => {
   if (await saveConfig({ includeModelBoosts: true })) {
-    toast(fields.boostsEnabled.checked ? 'Impulsar diseños activado.' : 'Impulsar diseños desactivado.');
+    toast(fields.boostsEnabled.checked ? t('Impulsar diseños activado.') : t('Impulsar diseños desactivado.'));
   }
 });
 
@@ -718,6 +757,7 @@ fields.finishPrintSetup.addEventListener('change', handleFinishPrintProfileChang
 fields.finishPrinterStatusList.addEventListener('click', handleFinishPrinterStatusAction);
 fields.finishPrinterStatusList.addEventListener('change', handleFinishPrinterStatusChange);
 $('#refresh-finish-printer-status').addEventListener('click', () => loadFinishPrinterStatuses({ notify: true }));
+$('#open-finish-printer-favorites').addEventListener('click', openFinishPrinterFavorites);
 $('#close-printer-error').addEventListener('click', closePrinterErrorModal);
 fields.printerErrorModal.addEventListener('click', (event) => {
   if (event.target === fields.printerErrorModal) closePrinterErrorModal();
@@ -768,29 +808,29 @@ fields.likesConfigModal.addEventListener('click', (event) => {
 
 $('#save-config').addEventListener('click', async () => {
   if (await programTool(fields.crealityEnabled, () => saveConfig({ includeCreality: true }))) {
-    toast('Configuración guardada.');
+    toast(t('Configuración guardada.'));
   }
 });
 
 $('#save-models-config').addEventListener('click', async () => {
   if (await programTool(fields.modelsEnabled, () => saveConfig({ includeModels: true }))) {
-    toast('Configuración guardada.');
+    toast(t('Configuración guardada.'));
   }
 });
 
 $('#save-likes-config').addEventListener('click', async () => {
   if (await programTool(fields.likesEnabled, () => saveConfig({ includeLikes: true }))) {
-    toast('Configuración guardada.');
+    toast(t('Configuración guardada.'));
   }
 });
 
 $('#save-telegram').addEventListener('click', async () => {
-  if (await saveConfig({ includeTelegram: true })) toast('Ajustes de notificaciones guardados.');
+  if (await saveConfig({ includeTelegram: true })) toast(t('Ajustes de notificaciones guardados.'));
 });
 
 $('#test-telegram').addEventListener('click', async () => {
   const result = await api('/api/telegram/test', { method: 'POST' });
-  toast(result.ok ? 'Mensaje enviado.' : result.error);
+  toast(result.ok ? t('Mensaje enviado.') : result.error);
 });
 
 fields.notifyAllSuccess.addEventListener('change', () => {
@@ -872,8 +912,8 @@ function collapseCommentComposer() {
   fields.commentText.value = '';
   fields.commentImage.value = '';
   updateCommentImageName();
-  $('#comment-composer-title').textContent = 'Añadir comentario';
-  $('#add-comment').textContent = 'Añadir';
+  $('#comment-composer-title').textContent = t('Añadir comentario');
+  $('#add-comment').textContent = t('Añadir');
   $('#toggle-comment-composer').setAttribute('aria-expanded', 'false');
 }
 
@@ -882,8 +922,8 @@ function openCommentComposer(comment = null) {
   fields.commentText.value = comment?.text || '';
   fields.commentImage.value = '';
   updateCommentImageName(comment?.image?.name || '');
-  $('#comment-composer-title').textContent = comment ? 'Editar comentario' : 'Añadir comentario';
-  $('#add-comment').textContent = comment ? 'Guardar cambios' : 'Añadir';
+  $('#comment-composer-title').textContent = comment ? t('Editar comentario') : t('Añadir comentario');
+  $('#add-comment').textContent = comment ? t('Guardar cambios') : t('Añadir');
   fields.commentComposer.hidden = false;
   $('#toggle-comment-composer').setAttribute('aria-expanded', 'true');
   fields.commentText.focus();
@@ -897,7 +937,7 @@ fields.commentImage.addEventListener('change', () => {
 $('#save-comments-config').addEventListener('click', async () => {
   if (fields.commentText.value.trim() && !(await addCommentDraft())) return;
   if (await programTool(fields.commentsEnabled, () => saveConfig({ includeComments: true }))) {
-    toast('Configuración guardada.');
+    toast(t('Configuración guardada.'));
   }
 });
 $('#run-comments-now').addEventListener('click', runCommentsWithProgress);
@@ -916,7 +956,7 @@ fields.boostsConfigModal.addEventListener('click', (event) => {
 
 $('#save-boosts-config').addEventListener('click', async () => {
   if (await programTool(fields.boostsEnabled, () => saveConfig({ includeModelBoosts: true }))) {
-    toast('Configuración guardada.');
+    toast(t('Configuración guardada.'));
   }
 });
 
@@ -991,7 +1031,7 @@ fields.designsTableBody.addEventListener('click', async (event) => {
     }
 
     await loadDesigns(1);
-    toast(result.design[completedField] ? 'Tarea marcada como completada.' : 'Tarea marcada como pendiente.');
+    toast(result.design[completedField] ? t('Tarea marcada como completada.') : t('Tarea marcada como pendiente.'));
   }
 });
 
@@ -1016,7 +1056,7 @@ $('#wizard-next').addEventListener('click', async (event) => {
   try {
     await advanceWizard();
   } catch (error) {
-    toast(error?.message || 'No se pudo continuar con la configuración.');
+    toast(error?.message || t('No se pudo continuar con la configuración.'));
   } finally {
     button.disabled = false;
   }
@@ -1035,9 +1075,9 @@ $('#wizard-test-telegram').addEventListener('click', async (event) => {
     const saved = await saveWizardTelegram({ requireCredentials: true });
     if (!saved) return;
     const result = await api('/api/telegram/test', { method: 'POST' });
-    toast(result.ok ? 'Mensaje enviado.' : (result.error || 'No se pudo enviar el mensaje de prueba.'));
+    toast(result.ok ? t('Mensaje enviado.') : (result.error || t('No se pudo enviar el mensaje de prueba.')));
   } catch (error) {
-    toast(`No se pudo enviar el mensaje de prueba: ${error?.message || String(error)}`);
+    toast(t`No se pudo enviar el mensaje de prueba: ${error?.message || String(error)}`);
   } finally {
     button.disabled = false;
     button.textContent = originalText;
@@ -1060,7 +1100,26 @@ $('#close-login').addEventListener('click', async () => {
 });
 
 $('#save-session').addEventListener('click', async () => {
-  if (await saveConfig({ includeSession: true })) toast('Ajustes de sesión guardados.');
+  if (await saveConfig({ includeSession: true })) toast(t('Ajustes de sesión guardados.'));
+});
+
+fields.sessionLanguage.addEventListener('change', async () => {
+  const previous = state.config.interface?.language || 'auto';
+  const selection = fields.sessionLanguage.value;
+  fields.sessionLanguage.disabled = true;
+  try {
+    const result = await api('/api/settings/language', { method: 'POST', body: { language: selection, detectedLanguage: detectLanguage() } });
+    if (!result.ok) throw new Error(t('No se pudo guardar el idioma.'));
+    state.config.interface = result.interface;
+    configureLanguage(selection);
+    render();
+    if (state.activeView === 'designs') await loadDesigns(state.designs.page);
+    if (state.activeView === 'logs') await loadLogs(state.logs.page);
+    toast(t('Idioma guardado.'));
+  } catch (error) {
+    fields.sessionLanguage.value = previous;
+    toast(t(error.message || t('No se pudo guardar el idioma.')));
+  } finally { fields.sessionLanguage.disabled = false; }
 });
 
 async function programTool(toggle, save) {
@@ -1108,7 +1167,7 @@ async function saveConfig(options = {}) {
     const requiredMinutes = requiredModelWindowMinutes();
     if (modelWindowDurationMinutes() < requiredMinutes) {
       fields.modelsWindowEnd.value = addMinutesToClock(fields.modelsWindowStart.value, requiredMinutes);
-      toast(`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
+      toast(t`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
     }
 
     body.modelDownloads = {
@@ -1130,7 +1189,7 @@ async function saveConfig(options = {}) {
     const requiredMinutes = (imageDailyLimit + textDailyLimit) * (minIntervalMinutes + 2);
     if (windowDurationMinutes(fields.commentsWindowStart.value, fields.commentsWindowEnd.value) < requiredMinutes) {
       fields.commentsWindowEnd.value = addMinutesToClock(fields.commentsWindowStart.value, requiredMinutes);
-      toast(`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
+      toast(t`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
     }
     body.comments = {
       enabled: fields.commentsEnabled.checked,
@@ -1156,7 +1215,7 @@ async function saveConfig(options = {}) {
   if (options.includeLikes) {
     if (fields.likesEnabled.checked && !fields.modelsEnabled.checked) {
       fields.likesEnabled.checked = false;
-      toast('Activa primero la descarga de diseños.');
+      toast(t('Activa primero la descarga de diseños.'));
       render();
       return false;
     }
@@ -1171,7 +1230,7 @@ async function saveConfig(options = {}) {
   if (options.includeCollections) {
     if (fields.collectionsEnabled.checked && !fields.modelsEnabled.checked) {
       fields.collectionsEnabled.checked = false;
-      toast('Activa primero la descarga de diseños.');
+      toast(t('Activa primero la descarga de diseños.'));
       render();
       return false;
     }
@@ -1210,9 +1269,20 @@ async function saveConfig(options = {}) {
     };
   }
 
+  if (state.config?.community?.enabled) {
+    const changed = Object.entries(communityPriorityFields).filter(([key]) =>
+      body[key]?.prioritizeFavorites === false || body[key]?.favoriteOnly === false);
+    if (changed.length) {
+      if (!confirmCommunityLeave()) {
+        for (const [, input] of changed) input.checked = true;
+        return false;
+      }
+      body.confirmCommunityLeave = true;
+    }
+  }
   const result = await api('/api/config', { method: 'PATCH', body });
   if (!result.ok) {
-    toast(errorMessage(result.error, result));
+    toast(result.message || errorMessage(result.error, result));
     render();
     return false;
   }
@@ -1223,11 +1293,22 @@ async function saveConfig(options = {}) {
   return true;
 }
 
+function confirmCommunityLeave() {
+  return window.confirm(t('Al desmarcar la prioridad de favoritos se desactivará la comunidad y tu perfil dejará de compartirse. Las demás casillas se mantendrán como están. ¿Quieres continuar?'));
+}
+
 async function refresh() {
   const result = await api('/api/status');
   if (!result.ok) throw new Error(errorMessage(result.error, result));
   state.config = result.config;
   state.scheduler = result.scheduler || { running: false, runningTask: '' };
+  configureLanguage(state.config.interface?.language || 'auto');
+  if ((!state.config.interface || state.config.interface.language === 'auto') && state.config.interface?.detectedLanguage !== detectLanguage()) {
+    try {
+      const languageResult = await api('/api/settings/language', { method: 'POST', body: { language: 'auto', detectedLanguage: detectLanguage() } });
+      if (languageResult.ok) state.config.interface = languageResult.interface;
+    } catch { /* Local UI detection still works if persisting the notification language is temporarily unavailable. */ }
+  }
   state.nextExecutions = result.nextExecutions || {};
   state.runtimePaths = result.runtimePaths || {};
   state.favoriteProfilesRefreshRunning = result.favoriteProfilesRefreshRunning === true;
@@ -1291,6 +1372,7 @@ async function refreshLiveCounters() {
   if (state.logs.page === 1) state.logs.items = state.latestRuns;
   state.config.crealityFavorites = result.config?.crealityFavorites || state.config.crealityFavorites || [];
   state.config.crealitySession = result.config?.crealitySession || state.config.crealitySession || {};
+  if (result.config?.community) state.config.community = result.config.community;
   renderNextExecutions();
   renderDailyCounters();
   renderFavoriteProfiles(state.config.crealityFavorites);
@@ -1321,7 +1403,7 @@ async function loadLogs(page = 1) {
 async function addCommentDraft() {
   const text = fields.commentText.value.trim();
   if (!text) {
-    toast('Escribe el texto del comentario.');
+    toast(t('Escribe el texto del comentario.'));
     return false;
   }
 
@@ -1334,7 +1416,7 @@ async function addCommentDraft() {
     let image = existing?.image || null;
     if (file) {
       const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-      if (!allowed.includes(file.type)) throw new Error('Solo se admiten imágenes JPG, PNG, GIF o WebP.');
+      if (!allowed.includes(file.type)) throw new Error(t('Solo se admiten imágenes JPG, PNG, GIF o WebP.'));
       const response = await fetch('/api/tasks/comments/images', {
         method: 'POST',
         headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) },
@@ -1362,7 +1444,7 @@ async function addCommentDraft() {
     if (existing) collapseCommentComposer();
     return true;
   } catch (error) {
-    toast(error.message || 'No se pudo añadir el comentario.');
+    toast(error.message || t('No se pudo añadir el comentario.'));
     return false;
   } finally {
     button.disabled = false;
@@ -1370,7 +1452,7 @@ async function addCommentDraft() {
 }
 
 function updateCommentImageName(existingName = '') {
-  const name = fields.commentImage.files?.[0]?.name || existingName || 'Sin archivo seleccionado';
+  const name = fields.commentImage.files?.[0]?.name || existingName || t('Sin archivo seleccionado');
   fields.commentImageName.textContent = name;
   fields.commentImageName.title = name;
 }
@@ -1388,19 +1470,19 @@ function createClientId(prefix = 'item') {
 function renderCommentDrafts() {
   fields.commentsList.innerHTML = '';
   if (!state.commentDrafts.length) {
-    fields.commentsList.innerHTML = '<p class="muted">Añade al menos un comentario.</p>';
+    fields.commentsList.innerHTML = html('<p class="muted">Añade al menos un comentario.</p>');
     return;
   }
   for (const comment of state.commentDrafts) {
     const row = document.createElement('div');
     row.className = 'comment-library-item';
-    row.innerHTML = `
+    row.innerHTML = html`
       <label class="comment-library-toggle" title="Activar o desactivar comentario">
         <input type="checkbox" data-comment-toggle="${escapeHtml(comment.id)}" aria-label="Activar o desactivar comentario" ${comment.enabled !== false ? 'checked' : ''}>
       </label>
       <div class="comment-library-copy">
         <strong title="${escapeHtml(comment.text)}">${escapeHtml(comment.text)}</strong>
-        ${comment.image ? `<small title="${escapeHtml(comment.image.name || 'Imagen')}">Imagen: ${escapeHtml(comment.image.name || 'adjunta')}</small>` : '<small>Sin imagen asociada</small>'}
+        ${comment.image ? html`<small title="${escapeHtml(comment.image.name || t('Imagen'))}">Imagen: ${escapeHtml(comment.image.name || 'adjunta')}</small>` : html('<small>Sin imagen asociada</small>')}
       </div>
       <span class="comment-usage-badge">x${Math.max(0, Number(comment.usageCount) || 0)}</span>
       <button class="comment-edit-button" type="button" data-comment-edit="${escapeHtml(comment.id)}" title="Editar comentario" aria-label="Editar comentario"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M410.3 231l11.3-11.3-33.9-33.9-62.1-62.1-33.9-33.9-11.3 11.3-22.6 22.6L58.6 322.9c-10.4 10.4-18 23.3-22.2 37.4L1 480.7c-2.5 8.4-.2 17.5 6.1 23.7s15.3 8.5 23.7 6.1l120.3-35.4c14.1-4.2 27-11.8 37.4-22.2L387.7 253.7 410.3 231zM160 399.4l-9.1 22.7c-4 3.1-8.5 5.4-13.3 6.9L59.4 452l23-78.1c1.4-4.9 3.8-9.4 6.9-13.3l22.7-9.1V384c0 8.8 7.2 16 16 16h32zM485.4 46.1L465.9 26.6C430.5-8.8 373.2-8.8 337.8 26.6l-9.7 9.7-11.3 11.3 33.9 33.9 62.1 62.1 33.9 33.9 11.3-11.3 9.7-9.7c35.4-35.4 35.4-92.7 0-128.1z"></path></svg></button>
@@ -1457,7 +1539,7 @@ async function loadFinishPrinterStatuses({ notify = false } = {}) {
   const section = $('#finish-printer-status-section');
   if (!fields.finishPrinterStatusList || section?.hidden || button?.disabled) return;
   if (button) button.disabled = true;
-  fields.finishPrinterStatusList.innerHTML = '<p class="muted finish-printer-empty">Consultando el estado de las impresoras...</p>';
+  fields.finishPrinterStatusList.innerHTML = html('<p class="muted finish-printer-empty">Consultando el estado de las impresoras...</p>');
   try {
     const result = await apiWhenBrowserAvailable('/api/tasks/finish-print/status', { method: 'POST' }, button);
     if (result.cancelled) return;
@@ -1468,7 +1550,19 @@ async function loadFinishPrinterStatuses({ notify = false } = {}) {
     }
     state.finishPrintStatuses = result.printers || [];
     for (const printer of state.finishPrintStatuses) {
+      state.finishPrintFavorites[printer.deviceName] = printer.favoritePrintSelections || [];
       const known = state.finishPrintDiscovery.printers.find((item) => item.name === printer.printerName);
+      if (!known && printer.printerName && printer.deviceName) {
+        state.finishPrintDiscovery.printers.push({
+          name: printer.printerName,
+          deviceName: printer.deviceName,
+          deviceId: printer.deviceId || '',
+          telemetryId: printer.telemetryId || '',
+          printerInterName: printer.printerInterName || '',
+          deviceType: printer.deviceType ?? null,
+          imageUrl: printer.imageUrl || ''
+        });
+      }
       if (known && printer.telemetryId) known.telemetryId = printer.telemetryId;
       const draft = state.finishPrintDraftProfiles.find((item) => item.printerName === printer.printerName);
       if (draft && printer.telemetryId) draft.printerTelemetryId = printer.telemetryId;
@@ -1476,7 +1570,7 @@ async function loadFinishPrinterStatuses({ notify = false } = {}) {
     }
     renderFinishPrinterStatuses();
     await loadFinishPrinterStatusFiles({ force: notify, button });
-    if (notify) toast('Estado de impresoras actualizado.');
+    if (notify) toast(t('Estado de impresoras actualizado.'));
   } finally {
     if (button) button.disabled = false;
   }
@@ -1507,25 +1601,25 @@ function finishPrinterStatusErrorMarkup(result) {
   const message = result.message || errorMessage(result.error, result);
   const diagnostics = result.diagnostics;
   if (!diagnostics || typeof diagnostics !== 'object') {
-    return `<p class="muted finish-printer-empty">${escapeHtml(message)}</p>`;
+    return html`<p class="muted finish-printer-empty">${escapeHtml(message)}</p>`;
   }
   const requests = Array.isArray(diagnostics.observedRequests) ? diagnostics.observedRequests : [];
   const lines = [
-    `Código: ${result.error || 'FINISH_PRINT_STATUS_ERROR'}`,
-    `Página final: ${diagnostics.pageUrl || 'desconocida'}`,
-    `Peticiones API observadas: ${Number(diagnostics.apiRequestCount) || 0}`,
-    `Sesión autenticada detectada: ${diagnostics.authenticatedRequestObserved ? 'sí' : 'no'}`,
-    `Impresoras guardadas disponibles: ${Number(diagnostics.knownPrinterCount) || 0}`
+    t`Código: ${result.error || 'FINISH_PRINT_STATUS_ERROR'}`,
+    t`Página final: ${diagnostics.pageUrl || 'desconocida'}`,
+    t`Peticiones API observadas: ${Number(diagnostics.apiRequestCount) || 0}`,
+    t`Sesión autenticada detectada: ${diagnostics.authenticatedRequestObserved ? t('sí') : 'no'}`,
+    t`Impresoras guardadas disponibles: ${Number(diagnostics.knownPrinterCount) || 0}`
   ];
   if (requests.length) {
-    lines.push('', 'Endpoints observados:');
+    lines.push('', t('Endpoints observados:'));
     for (const request of requests) {
       const methods = Array.isArray(request.methods) && request.methods.length ? request.methods.join(',') : '-';
       const statuses = Array.isArray(request.statuses) && request.statuses.length ? request.statuses.join(',') : '-';
-      lines.push(`${methods} ${request.path || '/'} · HTTP ${statuses} · token ${request.hasToken ? 'sí' : 'no'} · usuario ${request.hasUid ? 'sí' : 'no'}`);
+      lines.push(t`${methods} ${request.path || '/'} · HTTP ${statuses} · token ${request.hasToken ? t('sí') : 'no'} · usuario ${request.hasUid ? t('sí') : 'no'}`);
     }
   }
-  return `<div class="finish-printer-status-diagnostic">
+  return html`<div class="finish-printer-status-diagnostic">
     <p class="muted finish-printer-empty">${escapeHtml(message)}</p>
     <details><summary>Ver datos de diagnóstico</summary><pre>${escapeHtml(lines.join('\n'))}</pre></details>
   </div>`;
@@ -1534,7 +1628,7 @@ function finishPrinterStatusErrorMarkup(result) {
 function renderFinishPrinterStatuses() {
   const printers = state.finishPrintStatuses || [];
   if (!printers.length) {
-    fields.finishPrinterStatusList.innerHTML = '<p class="muted finish-printer-empty">No se encontraron impresoras vinculadas.</p>';
+    fields.finishPrinterStatusList.innerHTML = html('<p class="muted finish-printer-empty">No se encontraron impresoras vinculadas.</p>');
     return;
   }
   fields.finishPrinterStatusList.innerHTML = printers.map((printer) => {
@@ -1544,7 +1638,7 @@ function renderFinishPrinterStatuses() {
     const successfullyFinished = Number(printer.state) === 2 && !hasError;
     const uncertainSubmission = Boolean(printer.submissionIntent?.uncertain);
     const canKill = Boolean(printer.pending) || uncertainSubmission;
-    const killLabel = uncertainSubmission ? 'Resolver envío pendiente' : 'Eliminar proceso bloqueado';
+    const killLabel = uncertainSubmission ? t('Resolver envío pendiente') : t('Eliminar proceso bloqueado');
     const disconnected = printer.connected === false;
     const canSelectGcode = !printer.pending && !uncertainSubmission && !disconnected && idle;
     const stateClass = disconnected
@@ -1559,52 +1653,54 @@ function renderFinishPrinterStatuses() {
     const reportDiscrepancy = printer.diagnostics?.printStatus?.code && printer.diagnostics.printStatus.reportDiscrepancy !== false;
     const warning = reportDiscrepancy
       ? printer.awaitingDeviceConfirmation
-        ? '<span class="finish-printer-warning-badge" title="El envío está aceptado, pero la telemetría aún no confirma el inicio. Consulta Estado de impresoras en los logs.">Confirmación pendiente</span>'
-        : '<span class="finish-printer-warning-badge" title="El registro de impresión y los datos del dispositivo requieren contraste. Consulta Estado de impresoras en los logs.">Datos discrepantes</span>' : '';
+        ? html('<span class="finish-printer-warning-badge" title="El envío está aceptado, pero la telemetría aún no confirma el inicio. Consulta Estado de impresoras en los logs.">Confirmación pendiente</span>')
+        : html('<span class="finish-printer-warning-badge" title="El registro de impresión y los datos del dispositivo requieren contraste. Consulta Estado de impresoras en los logs.">Datos discrepantes</span>') : '';
     const progressMarkup = showProgress
-      ? `<span style="width:${progressKnown ? progress : 0}%"></span><strong><small>${printer.active ? remainingKnown ? `Restante: ${escapeHtml(formatDuration(printer.remainingSeconds))}` : 'Tiempo por confirmar' : 'Finalizada'}</small><b>${progressKnown ? `${Math.round(progress)}%` : '—'}</b></strong>`
-      : `<em>${escapeHtml(printer.statusMessage || (printer.stateUncertain ? 'Estado sin confirmar' : 'Sin impresión en curso'))}</em>`;
-    const pauseLabel = printer.paused ? 'Reanudar impresión' : 'Pausar impresión';
+      ? html`<span style="width:${progressKnown ? progress : 0}%"></span><strong><small>${printer.active ? remainingKnown ? `Restante: ${escapeHtml(formatDuration(printer.remainingSeconds))}` : t('Tiempo por confirmar') : t('Finalizada')}</small><b>${progressKnown ? `${Math.round(progress)}%` : '—'}</b></strong>`
+      : html`<em>${escapeHtml(printer.statusMessage || (printer.stateUncertain ? t('Estado sin confirmar') : t('Sin impresión en curso')))}</em>`;
+    const pauseLabel = printer.paused ? t('Reanudar impresión') : t('Pausar impresión');
     const pauseIcon = printer.paused
-      ? '<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M424.4 214.7 72.4 6.6C43.8-10.3 0 6.1 0 47.9V464c0 37.5 40.7 60.6 72.4 41.3l352-208c31.4-18.5 31.5-64.1 0-82.6z"/></svg>'
-      : '<svg viewBox="0 0 320 512" aria-hidden="true"><path d="M48 64C21.5 64 0 85.5 0 112V400c0 26.5 21.5 48 48 48H96c26.5 0 48-21.5 48-48V112c0-26.5-21.5-48-48-48H48zm176 0c-26.5 0-48 21.5-48 48V400c0 26.5 21.5 48 48 48h48c26.5 0 48-21.5 48-48V112c0-26.5-21.5-48-48-48H224z"/></svg>';
+      ? html('<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M424.4 214.7 72.4 6.6C43.8-10.3 0 6.1 0 47.9V464c0 37.5 40.7 60.6 72.4 41.3l352-208c31.4-18.5 31.5-64.1 0-82.6z"/></svg>')
+      : html('<svg viewBox="0 0 320 512" aria-hidden="true"><path d="M48 64C21.5 64 0 85.5 0 112V400c0 26.5 21.5 48 48 48H96c26.5 0 48-21.5 48-48V112c0-26.5-21.5-48-48-48H48zm176 0c-26.5 0-48 21.5-48 48V400c0 26.5 21.5 48 48 48h48c26.5 0 48-21.5 48-48V112c0-26.5-21.5-48-48-48H224z"/></svg>');
     const imageUrl = safePrinterImageUrl(printer.imageUrl);
     const image = imageUrl
-      ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(printer.printerName)}">`
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></svg>';
+      ? html`<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(printer.printerName)}">`
+      : html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></svg>');
     const fileState = state.finishPrintStatusFiles;
-    const files = finishStatusFilesForPrinter(printer.printerName);
+    const favoriteSource = state.finishPrintSources[printer.printerName] === 'favorites';
+    const files = favoriteSource ? favoritePrintFilesForPrinter(printer.printerName) : finishStatusFilesForPrinter(printer.printerName);
     const selectedFileId = files.some((file) => file.id === state.finishPrintStatusSelections[printer.printerName])
       ? state.finishPrintStatusSelections[printer.printerName]
       : '';
-    const lockedGcodeLabel = uncertainSubmission ? `Envío sin confirmar: ${printer.submissionIntent.fileName}` : printer.gcodeName
-      || (disconnected ? 'Impresora desconectada' : successfullyFinished ? 'Impresión finalizada' : 'Selector no disponible');
-    const selectorEmptyLabel = fileState.loading
-      ? 'Buscando G-code compatibles...'
+    const lockedGcodeLabel = uncertainSubmission ? t`Envío sin confirmar: ${printer.submissionIntent.fileName}` : printer.gcodeName
+      || (disconnected ? t('Impresora desconectada') : successfullyFinished ? t('Impresión finalizada') : t('Selector no disponible'));
+    const selectorEmptyLabel = favoriteSource ? t('Selecciona diseños con el corazón') : fileState.loading
+      ? t('Buscando G-code compatibles...')
       : fileState.error
-        ? 'No se pudieron cargar los G-code'
-        : 'No hay G-code compatibles';
+        ? t('No se pudieron cargar los G-code')
+        : t('No hay G-code compatibles');
     const selectorOptions = canSelectGcode
-      ? `<option value="">${files.length ? 'Selecciona un G-code' : selectorEmptyLabel}</option>
-        ${files.map((file) => `<option value="${escapeHtml(file.id)}" ${file.id === selectedFileId ? 'selected' : ''}>${escapeHtml(file.name)}</option>`).join('')}`
-      : `<option value="">${escapeHtml(lockedGcodeLabel)}</option>`;
-    const jobMarkup = `<div class="finish-printer-idle-job">
-      <select data-printer-gcode aria-label="Selecciona un G-code para ${escapeHtml(printer.printerName)}" ${canSelectGcode && files.length && !fileState.loading ? '' : 'disabled'}>
+      ? html`<option value="">${files.length ? favoriteSource ? t('Selecciona un diseño favorito') : t('Selecciona un G-code') : selectorEmptyLabel}</option>
+        ${files.map((file) => html`<option value="${escapeHtml(file.id)}" ${file.id === selectedFileId ? 'selected' : ''}>${escapeHtml(file.name)}</option>`).join('')}`
+      : html`<option value="">${escapeHtml(lockedGcodeLabel)}</option>`;
+    const jobMarkup = html`<div class="finish-printer-idle-job">
+      <select data-printer-source aria-label="Origen de la impresión" ${canSelectGcode ? '' : 'disabled'}><option value="library" ${!favoriteSource ? 'selected' : ''}>Biblioteca</option><option value="favorites" ${favoriteSource ? 'selected' : ''}>Favoritos</option></select>
+      <select data-printer-gcode aria-label="Selecciona el archivo o diseño para ${escapeHtml(printer.printerName)}" ${canSelectGcode && files.length && (favoriteSource || !fileState.loading) ? '' : 'disabled'}>
         ${selectorOptions}
       </select>
     </div>`;
     const canPrint = canSelectGcode && Boolean(selectedFileId);
-    return `<article class="finish-printer-status-card ${stateClass}" data-printer-name="${escapeHtml(printer.printerName)}" data-device-name="${escapeHtml(printer.deviceName || '')}" data-intent-revision="${escapeHtml(printer.submissionIntent?.revision || '')}">
+    return html`<article class="finish-printer-status-card ${stateClass}" data-printer-name="${escapeHtml(printer.printerName)}" data-device-name="${escapeHtml(printer.deviceName || '')}" data-intent-revision="${escapeHtml(printer.submissionIntent?.revision || '')}">
       <div class="finish-printer-image">${image}</div>
       <div class="finish-printer-status-content">
         <div class="finish-printer-status-heading">
-          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || 'No disponible'}${uncertainSubmission ? ' · envío sin confirmar' : printer.pending && !printer.active && !printer.awaitingDeviceConfirmation ? ' · verificación pendiente' : ''}`)}</span>${hasError ? '<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>' : ''}${warning}</div>
+          <div class="finish-printer-status-title"><h4>${escapeHtml(printer.printerName)}</h4><span class="finish-printer-state">${escapeHtml(`${printer.stateLabel || t('No disponible')}${uncertainSubmission ? t(' · envío sin confirmar') : printer.pending && !printer.active && !printer.awaitingDeviceConfirmation ? t(' · verificación pendiente') : ''}`)}</span>${hasError ? html('<button class="finish-printer-error-badge" type="button" data-printer-error title="Ver detalle del error">Error</button>') : ''}${warning}</div>
           <div class="finish-printer-progress ${showProgress ? '' : 'is-empty'}" ${showProgress ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" ${progressKnown ? `aria-valuenow="${progress}"` : 'aria-valuetext="Progreso sin confirmar"'}` : 'role="status"'}>${progressMarkup}</div>
         </div>
         <div class="finish-printer-operation-row">
           ${jobMarkup}
           <div class="finish-printer-status-actions">
-            <button class="icon-action-button finish-printer-print" type="button" data-printer-print title="Imprimir ahora" aria-label="Imprimir ahora" ${canPrint ? '' : 'disabled'}><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M256 0 32 128v256l224 128 224-128V128L256 0zm0 64 160 91-160 91-160-91L256 64zm-160 147 128 73v137L96 348V211zm192 73 128-73v137l-128 73V284z"/></svg></button>
+            <button class="icon-action-button finish-printer-print" type="button" data-printer-print title="Imprimir ahora" aria-label="Imprimir ahora" ${canPrint ? '' : 'disabled'}><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M424 215 72 7C40-12 0 12 0 48v416c0 36 40 60 72 41l352-208c32-19 32-63 0-82Z"/></svg></button>
             <button class="secondary icon-action-button finish-printer-pause" type="button" data-printer-control="${printer.paused ? 'resume' : 'pause'}" title="${pauseLabel}" aria-label="${pauseLabel}" ${printer.canPause ? '' : 'disabled'}>${pauseIcon}</button>
             <button class="icon-action-button finish-printer-stop" type="button" data-printer-control="stop" title="Detener impresión" aria-label="Detener impresión" ${printer.canStop ? '' : 'disabled'}><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M0 96C0 43 43 0 96 0H352c53 0 96 43 96 96V416c0 53-43 96-96 96H96c-53 0-96-43-96-96V96z"/></svg></button>
             <button class="icon-action-button finish-printer-kill" type="button" data-printer-control="${uncertainSubmission ? 'resolve' : 'kill'}" title="${killLabel}" aria-label="${killLabel}" ${canKill ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a9 9 0 0 0-9 9c0 3.2 1.7 6.1 4.5 7.7V22h3v-2h3v2h3v-3.3A8.9 8.9 0 0 0 21 11a9 9 0 0 0-9-9Zm-3 12a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm6 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm-4.5 3 1.5-2 1.5 2h-3Z"/></svg></button>
@@ -1613,6 +1709,19 @@ function renderFinishPrinterStatuses() {
       </div>
     </article>`;
   }).join('');
+}
+
+function availablePersonalFavoritePrints(rows) {
+  const ownId = String(state.config?.crealityProfile?.userId || '');
+  if (!/^\d+$/.test(ownId)) return [];
+  const authors = new Set(effectiveFavoriteAuthors(state.config || {}).map(p => String(p.userId)).filter(id => id !== ownId));
+  return (rows || []).filter(row => authors.has(String(row.authorUserId)));
+}
+
+function favoritePrintFilesForPrinter(printerName) {
+  const printer = knownFinishPrinters().find(p => p.name === printerName);
+  const rows = state.finishPrintFavorites[printer?.deviceName] || [];
+  return availablePersonalFavoritePrints(rows).map(row => ({ ...row, id: `${row.profileId}:${row.plateIndex}`, favoriteKey: `${row.profileId}:${row.plateIndex}`, name: String(row.title || t('Diseño favorito')) }));
 }
 
 function finishStatusFilesForPrinter(printerName) {
@@ -1636,6 +1745,18 @@ function safePrinterImageUrl(value) {
   }
 }
 
+function openFinishPrinterFavorites() {
+  const printers = knownFinishPrinters().filter(p => p.deviceName);
+  if (!printers.length) return toast(t('Actualiza las impresoras.'));
+  chooseFavoriteDesigns({ api, printer: printers[0], printers, onSaved: async (selected, printer) => {
+    state.finishPrintFavorites[printer.deviceName] = selected;
+    state.finishPrintSources[printer.name] = 'favorites';
+    state.finishPrintStatusSelections[printer.name] = '';
+    renderFinishPrinterStatuses();
+    toast(t('Selección de diseños favoritos guardada.'));
+  }});
+}
+
 async function handleFinishPrinterStatusAction(event) {
   const errorBadge = event.target.closest('[data-printer-error]');
   if (errorBadge) {
@@ -1650,8 +1771,10 @@ async function handleFinishPrinterStatusAction(event) {
     const printerName = card?.dataset.printerName || '';
     const fileId = card?.querySelector('[data-printer-gcode]')?.value || '';
     const printer = knownFinishPrinters().find((item) => item.name === printerName);
-    const file = finishStatusFilesForPrinter(printerName).find((item) => item.id === fileId);
-    if (!printer || !file) return toast('Selecciona un archivo G-code.');
+    const favoriteSource = state.finishPrintSources[printerName] === 'favorites';
+    const file = (favoriteSource ? favoritePrintFilesForPrinter(printerName) : finishStatusFilesForPrinter(printerName)).find((item) => item.id === fileId);
+    if (!printer || !file) return toast(t('Selecciona un archivo o diseño favorito.'));
+    if (!confirm(t`¿Imprimir ${file.name} en ${printer.name}?`)) return;
     await sendSelectedFinishPrint(printer, file, printButton, { refreshStatus: true });
     return;
   }
@@ -1660,27 +1783,27 @@ async function handleFinishPrinterStatusAction(event) {
   const card = button.closest('[data-printer-name]');
   const printerName = card?.dataset.printerName || '';
   const action = button.dataset.printerControl;
-  const labels = { pause: 'pausar', resume: 'reanudar', stop: 'detener', kill: 'eliminar el proceso pendiente de' };
+  const labels = { pause: t('pausar'), resume: t('reanudar'), stop: t('detener'), kill: t('eliminar el proceso pendiente de') };
   const warning = action === 'resolve'
-    ? `¿Quieres resolver el envío sin confirmar de ${printerName}? Se intentará recuperar su seguimiento por API. Si no se identifica el trabajo, solo se liberará el intento si la impresora está conectada e inactiva. No se enviará ninguna impresión ni orden de parada.`
+    ? t`¿Quieres resolver el envío sin confirmar de ${printerName}? Se intentará recuperar su seguimiento por API. Si no se identifica el trabajo, solo se liberará el intento si la impresora está conectada e inactiva. No se enviará ninguna impresión ni orden de parada.`
     : action === 'kill'
-    ? `¿Quieres eliminar el seguimiento pendiente de ${printerName}? Se comprobará que la impresión haya terminado y se liberará también su envío guardado. No se enviará ninguna orden de parada a la impresora.`
-    : `¿Quieres ${labels[action]} la impresión de ${printerName}?`;
+    ? t`¿Quieres eliminar el seguimiento pendiente de ${printerName}? Se volverá a consultar su estado. Si no se puede confirmar el resultado, solo se eliminará si la impresora está conectada, inactiva y sin trabajo identificado. El resultado quedará como desconocido y los puntos como no verificados. Se liberará la programación. No se enviará ninguna orden de parada a la impresora.`
+    : t`¿Quieres ${labels[action]} la impresión de ${printerName}?`;
   if (!confirm(warning)) return;
   button.disabled = true;
   try {
     const result = await api('/api/tasks/finish-print/control', {
       method: 'POST',
-      body: { printerName, action, deviceName: card?.dataset.deviceName || '', intentRevision: card?.dataset.intentRevision || '' }
+      body: { printerName, action, deviceName: card?.dataset.deviceName || '', intentRevision: card?.dataset.intentRevision || '', confirmLostTracking: action === 'kill' }
     });
     toast(result.ok
       ? action === 'resolve'
         ? result.message
         : action === 'kill'
-        ? 'Proceso pendiente eliminado y cola de impresiones desbloqueada.'
+        ? result.message || t('Proceso pendiente eliminado y cola de impresiones desbloqueada.')
         : action === 'stop'
-        ? `Impresión detenida${result.releasedPending ? ' y bloqueo liberado' : ''}.`
-        : `Impresión ${action === 'pause' ? 'pausada' : 'reanudada'}.`
+        ? t`Impresión detenida${result.releasedPending ? ' y bloqueo liberado' : ''}.`
+        : t`Impresión ${action === 'pause' ? 'pausada' : 'reanudada'}.`
       : result.message || errorMessage(result.error, result));
     if (result.ok) await loadFinishPrinterStatuses();
   } finally {
@@ -1689,6 +1812,14 @@ async function handleFinishPrinterStatusAction(event) {
 }
 
 function handleFinishPrinterStatusChange(event) {
+  const source = event.target.closest('[data-printer-source]');
+  if (source) {
+    const name = source.closest('[data-printer-name]')?.dataset.printerName;
+    state.finishPrintSources[name] = source.value;
+    state.finishPrintStatusSelections[name] = '';
+    renderFinishPrinterStatuses();
+    return;
+  }
   const select = event.target.closest('[data-printer-gcode]');
   if (!select) return;
   const card = select.closest('[data-printer-name]');
@@ -1699,30 +1830,30 @@ function handleFinishPrinterStatusChange(event) {
 }
 
 function openPrinterErrorModal(printer) {
-  const code = Number(printer.printError) > 0 ? String(printer.printError) : String(printer.error || 'No disponible');
+  const code = Number(printer.printError) > 0 ? String(printer.printError) : String(printer.error || t('No disponible'));
   const reportedDetail = String(printer.printErrorDetail || printer.error || '').trim();
   const hasDescription = reportedDetail && !/^Código de error:/i.test(reportedDetail);
-  const stateLabel = printer.stateLabel || 'No disponible';
+  const stateLabel = printer.stateLabel || t('No disponible');
   const summary = hasDescription
     ? reportedDetail
     : Number(printer.state) === 2
-      ? 'La impresión figura como finalizada, pero Creality Cloud también ha comunicado una incidencia.'
-      : 'La impresora ha comunicado una incidencia durante la impresión.';
+      ? t('La impresión figura como finalizada, pero Creality Cloud también ha comunicado una incidencia.')
+      : t('La impresora ha comunicado una incidencia durante la impresión.');
   const guidance = hasDescription
-    ? 'Revisa la pantalla de la impresora antes de continuar o enviar otro trabajo.'
-    : `Creality Cloud solo ha devuelto el código técnico ${code}, sin una descripción de la causa. Revisa la pantalla de la impresora o el Banco de trabajo para identificarla.`;
+    ? t('Revisa la pantalla de la impresora antes de continuar o enviar otro trabajo.')
+    : t`Creality Cloud solo ha devuelto el código técnico ${code}, sin una descripción de la causa. Revisa la pantalla de la impresora o el Banco de trabajo para identificarla.`;
   const details = [
-    `Código técnico: ${code}`,
-    `Estado interno: ${stateLabel} (${printer.state ?? '-'})`,
-    `G-code: ${printer.gcodeName || 'No disponible'}`,
-    `ID de impresión: ${printer.printId || 'No disponible'}`,
-    `Última telemetría: ${printer.diagnostics?.lastTelemetryUpdate || 'No disponible'}`
+    t`Código técnico: ${code}`,
+    t`Estado interno: ${stateLabel} (${printer.state ?? '-'})`,
+    `G-code: ${printer.gcodeName || t('No disponible')}`,
+    t`ID de impresión: ${printer.printId || t('No disponible')}`,
+    t`Última telemetría: ${printer.diagnostics?.lastTelemetryUpdate || t('No disponible')}`
   ];
-  fields.printerErrorName.textContent = printer.printerName || 'Impresora';
+  fields.printerErrorName.textContent = printer.printerName || t('Impresora');
   fields.printerErrorMessage.textContent = summary;
   fields.printerErrorGuidance.textContent = guidance;
   fields.printerErrorState.textContent = stateLabel;
-  fields.printerErrorGcode.textContent = printer.gcodeName || 'No disponible';
+  fields.printerErrorGcode.textContent = printer.gcodeName || t('No disponible');
   fields.printerErrorObserved.textContent = formatPrinterTelemetryTime(printer.diagnostics?.lastTelemetryUpdate);
   fields.printerErrorDetails.textContent = details.join('\n');
   fields.printerErrorModal.hidden = false;
@@ -1730,7 +1861,7 @@ function openPrinterErrorModal(printer) {
 
 function formatPrinterTelemetryTime(value) {
   const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0) return 'No disponible';
+  if (!Number.isFinite(numeric) || numeric <= 0) return t('No disponible');
   const milliseconds = numeric < 1e12 ? numeric * 1000 : numeric;
   return formatDate(milliseconds);
 }
@@ -1741,14 +1872,14 @@ function closePrinterErrorModal() {
 
 async function sendSelectedFinishPrint(printer, file, button, { refreshStatus = false } = {}) {
   button.disabled = true;
-  toast(`Enviando ${file.name} a ${printer.name}...`);
+  toast(t`Enviando ${file.name} a ${printer.name}...`);
   try {
     const result = await api('/api/tasks/finish-print/run-selected', {
       method: 'POST',
-      body: { printer, file }
+      body: file.favoriteKey ? { printer, favoriteKey: file.favoriteKey } : { printer, file }
     });
     toast(result.ok
-      ? result.message || 'Envío aceptado. Esperando confirmación de la impresora.'
+      ? result.message || t('Envío aceptado. Esperando confirmación de la impresora.')
       : result.message || errorMessage(result.error, result));
     if (result.ok) {
       await refresh();
@@ -1759,14 +1890,14 @@ async function sendSelectedFinishPrint(printer, file, button, { refreshStatus = 
   }
 }
 
-function addFinishPrinterProfile() {
+function addFinishPrinterProfile(scheduleType = 'print') {
   state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
   const printerName = fields.finishPrintSetup.querySelector('[data-finish-printer-picker]')?.value || '';
   if (!printerName) {
-    toast('Selecciona una impresora para añadir su programación.');
+    toast(t('Selecciona una impresora para añadir su programación.'));
     return;
   }
-  const existing = state.finishPrintDraftProfiles.find((profile) => profile.printerName === printerName);
+  const existing = state.finishPrintDraftProfiles.find((profile) => profile.printerName === printerName && (profile.scheduleType || 'print') === scheduleType);
   if (existing) {
     const card = [...fields.finishPrintSetup.querySelectorAll('.finish-printer-profile')]
       .find((item) => item.dataset.printerProfileId === existing.id);
@@ -1776,9 +1907,13 @@ function addFinishPrinterProfile() {
   const printer = state.finishPrintDiscovery.printers.find((item) => item.name === printerName) || {};
   state.finishPrintDraftProfiles.push({
     id: `printer-${crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`,
+    scheduleType,
+    printSource: scheduleType === 'make' ? 'favorites' : 'gcode',
+    makeAuthorQueue: [],
+    makeNextDuration: 'short',
     windowStart: '08:00',
     windowEnd: '20:00',
-    dailyLimit: 1,
+    dailyLimit: scheduleType === 'make' ? 10 : 1,
     minIntervalMinutes: 10,
     printMode: 'random',
     printerName,
@@ -1801,28 +1936,29 @@ function addFinishPrinterProfile() {
 function renderFinishPrinterProfiles() {
   const profiles = state.finishPrintDraftProfiles;
   const statusSection = $('#finish-printer-status-section');
-  if (statusSection) statusSection.hidden = profiles.length === 0;
+  if (statusSection) statusSection.hidden = false;
   const configuredNames = new Set(profiles.map((profile) => profile.printerName));
   const printerNames = new Set([...state.finishPrintDiscovery.printers.map((printer) => printer.name), ...configuredNames]);
   if (!printerNames.has(state.finishPrintPrinterPicker)) {
     state.finishPrintPrinterPicker = '';
   }
   const options = [
-    '<option value="">Selecciona una impresora</option>',
+    html('<option value="">Selecciona una impresora</option>'),
     ...[...printerNames].map((name) => {
       const label = configuredNames.has(name) ? `${name} (programada)` : name;
-      return `<option value="${escapeHtml(name)}" ${name === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+      return html`<option value="${escapeHtml(name)}" ${name === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(label)}</option>`;
     })
   ].join('');
   const schedules = profiles.length
     ? profiles.map((profile) => finishPrinterProfileMarkup(profile)).join('')
-    : '<p class="muted finish-printer-empty">Añade una impresora para configurar sus G-code y su programación.</p>';
-  fields.finishPrintSetup.innerHTML = `<div class="finish-printer-toolbar">
+    : html('<p class="muted finish-printer-empty">Añade una impresora para configurar sus G-code y su programación.</p>');
+  fields.finishPrintSetup.innerHTML = html`<div class="finish-printer-toolbar">
     <label class="inline-setting-field finish-printer-select-field">
       <span>Listado de impresoras</span>
       <select data-finish-printer-picker>${options}</select>
     </label>
     <div class="finish-printer-toolbar-actions">
+      <button class="favorite-print-heart icon-action-button" type="button" data-finish-profile-action="add-make" title="Crear programación Make" aria-label="Crear programación Make"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.7a5.5 5.5 0 0 0-7.8 0L12 5.8l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.5a5.5 5.5 0 0 0 0-7.8Z"/></svg></button>
       <button class="secondary icon-action-button finish-printer-add" type="button" data-finish-profile-action="add" title="Añadir o editar programación" aria-label="Añadir o editar programación"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M256 80c0-17.7-14.3-32-32-32s-32 14.3-32 32V224H48c-17.7 0-32 14.3-32 32s14.3 32 32 32H192V432c0 17.7 14.3 32 32 32s32-14.3 32-32V288H400c17.7 0 32-14.3 32-32s-14.3-32-32-32H256V80z"/></svg></button>
       <button class="secondary icon-action-button" type="button" data-finish-profile-action="discover-printers" title="Actualizar impresoras" aria-label="Actualizar impresoras"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160H352c-17.7 0-32 14.3-32 32s14.3 32 32 32H463.5c17.7 0 32-14.3 32-32V80c0-17.7-14.3-32-32-32s-32 14.3-32 32v35.2L414.4 97.6c-87.5-87.5-229.3-87.5-316.8 0C73.2 122 55.6 150.7 44.8 181.4c-5.9 16.7 2.9 34.9 19.5 40.8s34.9-2.9 40.8-19.6zM39 289.3c-5 1.5-9.8 4.2-13.7 8.2c-4 4-6.7 8.8-8.1 14c-.8 2.9-1.2 5.9-1.2 8.9V432c0 17.7 14.3 32 32 32s32-14.3 32-32V396.9l17.6 17.5c87.5 87.4 229.3 87.4 316.7 0c24.4-24.4 42.1-53.1 52.9-83.8c5.9-16.7-2.9-34.9-19.5-40.8s-34.9 2.9-40.8 19.5c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0L125.6 352H160c17.7 0 32-14.3 32-32s-14.3-32-32-32H48.4c-3.2 0-6.4 .5-9.4 1.3z"/></svg></button>
       <a class="button-like secondary icon-action-button" href="https://www.crealitycloud.com/es/workbench-beta/?type=1" target="_blank" rel="noopener noreferrer" title="Abrir Banco de trabajo" aria-label="Abrir Banco de trabajo"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M78.6 5C69.1-2.4 55.6-1.5 47 7L7 47c-8.5 8.5-9.4 22-2.1 31.6l80 104c4.5 5.9 11.6 9.4 19 9.4h54.1l109 109c-14.7 29-10 65.4 14.3 89.6l112 112c12.5 12.5 32.8 12.5 45.3 0l64-64c12.5-12.5 12.5-32.8 0-45.3l-112-112c-24.2-24.2-60.6-29-89.6-14.3l-109-109v-54.1c0-7.5-3.5-14.5-9.4-19L78.6 5zM19.9 396.1C7.2 408.8 0 426.1 0 444.1C0 481.6 30.4 512 67.9 512c18 0 35.3-7.2 48-19.9L233.7 374.3c-7.8-20.9-9-43.6-3.6-65.1l-61.7-61.7L19.9 396.1zM512 144c0-10.5-1.1-20.7-3.2-30.5c-2.4-11.2-16.1-14.1-24.2-6l-58.3 58.3-45.2-7.5-7.5-45.2 58.3-58.3c8.1-8.1 5.2-21.8-6-24.2C278.7 1.1 268.5 0 258 0c-54.7 0-102.2 30.4-126.6 75.2l42.3 55c6 7.8 9.3 17.4 9.3 27.2v12.9l65.2 65.2c14.6-8.5 31.5-13.5 49.6-13.5c6.5 0 12.8 .6 19 1.8l10.8-10.8C374.6 232.6 512 199.2 512 144z"/></svg></a>
@@ -1853,20 +1989,27 @@ function finishPrinterProfileMarkup(profile) {
   }).map(({ file }) => file);
   const files = orderedFiles.length
     ? orderedFiles.map((file) => finishFileOptionMarkup(file, selected, quantities, profile)).join('')
-    : '<p class="muted">No hay archivos sincronizados.</p>';
+    : html('<p class="muted">No hay archivos sincronizados.</p>');
+  const make = profile.scheduleType === 'make' || profile.printMode === 'favorites';
   const printMode = ['quantities', 'ordered', 'random'].includes(profile.printMode) ? profile.printMode : 'random';
-  return `<article class="finish-printer-profile" data-printer-profile-id="${escapeHtml(profile.id)}" data-printer-name="${escapeHtml(profile.printerName)}">
+  const favoriteSource = make || profile.printSource === 'favorites';
+  const favoriteRows = availablePersonalFavoritePrints(state.finishPrintFavorites[profile.printerDeviceName] || profile.flowProfiles || []);
+  return html`<article class="finish-printer-profile ${make ? 'finish-make-profile' : ''}" data-printer-profile-id="${escapeHtml(profile.id)}" data-printer-name="${escapeHtml(profile.printerName)}">
     <div class="finish-printer-profile-heading">
-      <h4>${escapeHtml(profile.printerName)}</h4>
+      <h4>${make ? t('Programación Make · ') : ''}${escapeHtml(profile.printerName)}</h4>
       <div class="finish-printer-profile-actions">
-        <button class="finish-gcode-search" type="button" data-finish-profile-action="discover-files"><span>Buscar GCODE</span></button>
+        <label class="finish-print-mode-field"><span>Origen</span><select data-finish-profile-field="printSource" ${printMode === 'favorites' ? 'disabled' : ''}><option value="gcode" ${!favoriteSource ? 'selected' : ''}>Biblioteca</option><option value="favorites" ${favoriteSource ? 'selected' : ''}>Favoritos</option></select></label>
+        <button type="button" class="icon-action-button favorite-print-heart" data-finish-profile-action="add-flow" ${favoriteSource ? '' : 'hidden'} ${printMode === 'favorites' ? 'disabled' : ''} title="Seleccionar diseños favoritos" aria-label="Seleccionar diseños favoritos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.7a5.5 5.5 0 0 0-7.8 0L12 5.8l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.5a5.5 5.5 0 0 0 0-7.8Z"/></svg></button>
+        <button class="finish-gcode-search icon-action-button" type="button" data-finish-profile-action="discover-files" ${favoriteSource ? 'hidden' : ''} title="Buscar G-code en la biblioteca" aria-label="Buscar G-code en la biblioteca"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h4v18H3zM9 3h4v18H9zM15 4l4-1 4 17-4 1z"/></svg></button>
         <label class="finish-print-mode-field"><span>Modo</span><select data-finish-profile-field="printMode"><option value="quantities" ${printMode === 'quantities' ? 'selected' : ''}>Cantidades</option><option value="ordered" ${printMode === 'ordered' ? 'selected' : ''}>En orden</option><option value="random" ${printMode === 'random' ? 'selected' : ''}>Aleatorio</option></select></label>
         <a class="button-like secondary icon-action-button" href="https://www.crealitycloud.com/es/flowslicer/project?tab=gcode" target="_blank" rel="noopener noreferrer" title="Abrir archivos G-code" aria-label="Abrir archivos G-code"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M64 0C28.7 0 0 28.7 0 64V448c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V160H384c-17.7 0-32-14.3-32-32V0H64zM384 0V128H512L384 0z"/></svg></a>
         <button class="icon-action-button finish-printer-remove" type="button" data-finish-profile-action="remove" title="Eliminar programación" aria-label="Eliminar programación"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32S433.7 32 416 32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 48 45H346.8c25.4 0 46.5-19.7 48-45L416 128z"/></svg></button>
       </div>
     </div>
     <div class="setup-control-row">
-      <div class="finish-files-list">${files}</div>
+      <div class="finish-favorite-auto finish-make-description" ${make ? '' : 'hidden'}><p>Imprime y califica los modelos de tus diseñadores favoritos y gana puntos adicionales.</p></div>
+      <div class="finish-flow-list finish-files-list" ${favoriteSource && !make ? '' : 'hidden'}>${favoriteRows.map((p, index) => html`<label class="finish-file-option"><input type="checkbox" data-flow-selected="${index}" ${!Array.isArray(profile.flowProfiles) || profile.flowProfiles.some(r => r.profileId === p.profileId && r.plateIndex === p.plateIndex) ? 'checked' : ''}><span title="${escapeHtml(p.title || t('Diseño favorito'))}">${escapeHtml(p.title || t('Diseño favorito'))}</span>${printMode === 'quantities' ? html`<input class="finish-flow-quantity" aria-label="Cantidad de impresiones" type="number" min="1" max="99" value="${Number(profile.flowProfiles?.find(r => r.profileId === p.profileId && r.plateIndex === p.plateIndex)?.quantity || p.quantity || 1)}" data-flow-quantity="${index}">` : ''}<strong class="finish-file-time">${formatGcodeDuration(Number(p.printTime || 0))}</strong></label>`).join('') || html('<p class="muted">Selecciona diseños con el corazón amarillo.</p>')}</div>
+      <div class="finish-files-list" ${favoriteSource ? 'hidden' : ''}>${files}</div>
     </div>
     <div class="finish-print-schedule-config">
       <div class="form-grid finish-print-schedule-grid">
@@ -1889,9 +2032,9 @@ function finishFileOptionMarkup(file, selected, quantities, profile) {
   const printTime = Math.max(0, Number(record.printTime) || 0);
   const quantity = Math.min(99, Math.max(1, Number(quantities.get(String(record.id || '')) ?? quantities.get(name)) || 1));
   const quantityControl = profile.printMode === 'quantities'
-    ? `<div class="finish-file-quantity" aria-label="Cantidad de impresiones"><button type="button" data-finish-profile-action="quantity-decrement" aria-label="Reducir cantidad">−</button><strong data-file-quantity>${quantity}</strong><button type="button" data-finish-profile-action="quantity-increment" aria-label="Aumentar cantidad">+</button></div>`
+    ? html`<div class="finish-file-quantity" aria-label="Cantidad de impresiones"><button type="button" data-finish-profile-action="quantity-decrement" aria-label="Reducir cantidad">−</button><strong data-file-quantity>${quantity}</strong><button type="button" data-finish-profile-action="quantity-increment" aria-label="Aumentar cantidad">+</button></div>`
     : '';
-  return `<label class="finish-file-option"><input type="checkbox" data-file-id="${escapeHtml(record.id || '')}" data-file-name="${escapeHtml(name)}" data-print-time="${printTime}" ${selected.has(String(record.id || '')) || selected.has(name) ? 'checked' : ''}><span title="${escapeHtml(name)}">${escapeHtml(name)}</span>${quantityControl}<strong class="finish-file-time">${printTime ? formatGcodeDuration(printTime) : '--'}</strong><strong class="finish-file-usage ${usageCount < 50 ? 'is-low' : usageCount <= 100 ? 'is-medium' : 'is-high'}">x${usageCount}</strong></label>`;
+  return html`<label class="finish-file-option"><input type="checkbox" data-file-id="${escapeHtml(record.id || '')}" data-file-name="${escapeHtml(name)}" data-print-time="${printTime}" ${selected.has(String(record.id || '')) || selected.has(name) ? 'checked' : ''}><span title="${escapeHtml(name)}">${escapeHtml(name)}</span>${quantityControl}<strong class="finish-file-time">${printTime ? formatGcodeDuration(printTime) : '--'}</strong><strong class="finish-file-usage ${usageCount < 50 ? 'is-low' : usageCount <= 100 ? 'is-medium' : 'is-high'}">x${usageCount}</strong></label>`;
 }
 
 function collectFinishPrinterProfiles() {
@@ -1899,7 +2042,7 @@ function collectFinishPrinterProfiles() {
     const previous = state.finishPrintDraftProfiles.find((profile) => profile.id === card.dataset.printerProfileId) || {};
     const printerName = card.dataset.printerName || previous.printerName || '';
     const printer = state.finishPrintDiscovery.printers.find((item) => item.name === printerName) || previous;
-    const cloudFileRecords = Array.from(card.querySelectorAll('.finish-files-list input:checked')).map((input) => ({
+    const cloudFileRecords = Array.from(card.querySelectorAll('.finish-files-list input[data-file-name]:checked')).map((input) => ({
       id: input.dataset.fileId || '',
       name: input.dataset.fileName || '',
       printTime: Math.max(0, Number(input.dataset.printTime) || 0),
@@ -1919,7 +2062,9 @@ function collectFinishPrinterProfiles() {
       windowEnd: card.querySelector('[data-finish-profile-field="windowEnd"]').value,
       dailyLimit: Number(card.querySelector('[data-finish-profile-field="dailyLimit"]').value),
       minIntervalMinutes: Number(card.querySelector('[data-finish-profile-field="minIntervalMinutes"]').value),
-      printMode: card.querySelector('[data-finish-profile-field="printMode"]')?.value || previous.printMode || 'random',
+      printMode: previous.scheduleType === 'make' ? 'random' : card.querySelector('[data-finish-profile-field="printMode"]')?.value || previous.printMode || 'random',
+      printSource: previous.scheduleType === 'make' ? 'favorites' : card.querySelector('[data-finish-profile-field="printSource"]')?.value || 'gcode',
+      flowProfiles: availablePersonalFavoritePrints(state.finishPrintFavorites[previous.printerDeviceName] || previous.flowProfiles || []).map((p, index) => ({ ...p, quantity: Math.min(99, Math.max(1, Number(card.querySelector('[data-flow-quantity="' + index + '"]')?.value) || previous.flowProfiles?.find(row => row.profileId === p.profileId && row.plateIndex === p.plateIndex)?.quantity || p.quantity || 1)) })).filter((p, index) => card.querySelector('[data-flow-selected="' + index + '"]')?.checked ?? true),
       cloudFiles: cloudFileRecords.map((file) => file.name),
       cloudFileRecords,
       discoveryUpdatedAt: previous.discoveryUpdatedAt || ''
@@ -1931,8 +2076,8 @@ async function handleFinishPrintProfileAction(event) {
   const button = event.target.closest('[data-finish-profile-action]');
   if (!button) return;
   const action = button.dataset.finishProfileAction;
-  if (action === 'add') {
-    addFinishPrinterProfile();
+  if (action === 'add' || action === 'add-make') {
+    addFinishPrinterProfile(action === 'add-make' ? 'make' : 'print');
     return;
   }
   if (action === 'save') {
@@ -1948,12 +2093,21 @@ async function handleFinishPrintProfileAction(event) {
     if (!result.ok) return toast(result.message || errorMessage(result.error, result));
     state.finishPrintDiscovery.printers = result.printers || [];
     renderFinishPrinterProfiles();
-    return toast(`${result.printers.length} impresora(s) encontrada(s).`);
+    return toast(t`${result.printers.length} impresora(s) encontrada(s).`);
   }
   const card = button.closest('.finish-printer-profile');
   const id = card?.dataset.printerProfileId;
   state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
   const profile = state.finishPrintDraftProfiles.find((item) => item.id === id);
+  if (action === 'add-flow' && profile) {
+    chooseFavoriteDesigns({ api, printer: { ...profile, name: profile.printerName, deviceName: profile.printerDeviceName }, onSaved: async selected => {
+      state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
+      state.finishPrintFavorites[profile.printerDeviceName] = selected;
+      const current = state.finishPrintDraftProfiles.find(p => p.id === id);
+      if (current) { current.flowProfiles = selected; current.printSource = 'favorites'; }
+      renderFinishPrinterProfiles(); renderFinishPrinterStatuses();
+    }}); return;
+  }
   if (action === 'remove') {
     state.finishPrintDraftProfiles = state.finishPrintDraftProfiles.filter((item) => item.id !== id);
     renderFinishPrinterProfiles();
@@ -1973,7 +2127,7 @@ async function handleFinishPrintProfileAction(event) {
   if (action === 'discover-files') {
     if (!profile?.printerName) {
       button.disabled = false;
-      return toast('Selecciona primero una impresora.');
+      return toast(t('Selecciona primero una impresora.'));
     }
     const result = await apiWhenBrowserAvailable('/api/tasks/finish-print/discover-files', {
       method: 'POST',
@@ -1999,7 +2153,7 @@ async function handleFinishPrintProfileAction(event) {
     ];
     currentProfile.discoveryUpdatedAt = new Date().toISOString();
     renderFinishPrinterProfiles();
-    return toast(`${result.files.length} archivo(s) G-code encontrado(s).`);
+    return toast(t`${result.files.length} archivo(s) G-code encontrado(s).`);
   }
 }
 
@@ -2009,7 +2163,7 @@ function handleFinishPrintProfileChange(event) {
     state.finishPrintPrinterPicker = picker.value;
     return;
   }
-  if (event.target.matches('[data-finish-profile-field="printMode"], .finish-file-option input[type="checkbox"]')) {
+  if (event.target.matches('[data-finish-profile-field="printMode"], [data-finish-profile-field="printSource"], .finish-file-option input[type="checkbox"]')) {
     state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
     renderFinishPrinterProfiles();
   }
@@ -2018,24 +2172,25 @@ function handleFinishPrintProfileChange(event) {
 async function saveFinishPrinterProfiles() {
   const profiles = collectFinishPrinterProfiles();
   if (profiles.some((profile) => !profile.printerName)) {
-    toast('Selecciona una impresora en todos los bloques.');
+    toast(t('Selecciona una impresora en todos los bloques.'));
     return false;
   }
-  if (new Set(profiles.map((profile) => profile.printerName)).size !== profiles.length) {
-    toast('Cada impresora solo puede aparecer en un bloque.');
+  if (new Set(profiles.map((profile) => `${profile.printerDeviceName || profile.printerName}:${profile.scheduleType || 'print'}`)).size !== profiles.length) {
+    toast(t('Cada impresora puede tener una programación normal y una Make.'));
     return false;
   }
   for (const profile of profiles) {
-    const records = profile.cloudFileRecords || [];
+    if (profile.printSource === 'favorites' && profile.scheduleType !== 'make' && !profile.flowProfiles?.length) { toast(t('Selecciona diseños con el corazón amarillo.')); return false; }
+    const records = profile.printSource === 'favorites' ? profile.flowProfiles || [] : profile.cloudFileRecords || [];
     const durations = records.map((file) => Math.ceil(Math.max(0, Number(file.printTime) || 0) / 60)).filter(Boolean);
-    const required = profile.dailyLimit * ((durations.length ? Math.max(...durations) : 10) + profile.minIntervalMinutes + 5);
+    const required = profile.dailyLimit * ((profile.scheduleType === 'make' ? 60 : durations.length ? Math.max(...durations) : 10) + profile.minIntervalMinutes + 5);
     if (required > 1440) {
-      toast(`La programación de ${profile.printerName} no cabe en una ventana diaria.`);
+      toast(t`La programación de ${profile.printerName} no cabe en una ventana diaria.`);
       return false;
     }
     if (windowDurationMinutes(profile.windowStart, profile.windowEnd) < required) {
       profile.windowEnd = addMinutesToClock(profile.windowStart, required);
-      toast(`He ampliado la ventana de ${profile.printerName} al mínimo necesario.`);
+      toast(t`He ampliado la ventana de ${profile.printerName} al mínimo necesario.`);
     }
   }
   const button = $('#save-finish-print-setup');
@@ -2050,7 +2205,7 @@ async function saveFinishPrinterProfiles() {
   state.finishPrintDraftProfiles = finishPrintProfilesFromConfig();
   render();
   renderFinishPrinterProfiles();
-  toast('Cambios guardados correctamente.');
+  toast(t('Cambios guardados correctamente.'));
   return true;
 }
 
@@ -2079,7 +2234,7 @@ function renderFinishPrintSetup() {
 async function discoverFinishPrinters() {
   const button = $('#discover-finish-printers');
   button.disabled = true;
-  toast('Consultando el Banco de trabajo...');
+  toast(t('Consultando el Banco de trabajo...'));
   const result = await api('/api/tasks/finish-print/discover-printers', { method: 'POST' });
   button.disabled = false;
   if (!result.ok) {
@@ -2099,20 +2254,20 @@ async function discoverFinishPrinters() {
       : state.config.tasks.finishPrint.cloudFiles || []
     : [];
   renderFinishFiles(state.finishPrintDiscovery.files, state.finishPrintDiscovery.files);
-  toast(`${result.printers.length} impresora(s) encontrada(s).`);
+  toast(t`${result.printers.length} impresora(s) encontrada(s).`);
 }
 
 async function discoverFinishFiles() {
   const printerName = fields.finishPrinterSelect.value;
   if (!printerName) {
-    toast('Selecciona primero una impresora.');
+    toast(t('Selecciona primero una impresora.'));
     return;
   }
 
   const button = $('#discover-finish-files');
   const printer = selectedFinishPrinter();
   button.disabled = true;
-  toast('Consultando los archivos de la impresora...');
+  toast(t('Consultando los archivos de la impresora...'));
   const result = await api('/api/tasks/finish-print/discover-files', {
     method: 'POST',
     body: {
@@ -2134,7 +2289,7 @@ async function discoverFinishFiles() {
     ? saved.cloudFileRecords?.length ? saved.cloudFileRecords : saved.cloudFiles || []
     : [];
   renderFinishFiles(result.files, selected);
-  toast(`${result.files.length} archivo(s) G-code encontrado(s).`);
+  toast(t`${result.files.length} archivo(s) G-code encontrado(s).`);
 }
 
 function formatDuration(seconds) {
@@ -2150,10 +2305,8 @@ function formatDuration(seconds) {
 }
 
 function formatGcodeDuration(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const minutes = Math.floor(total / 60);
-  const remainingSeconds = total % 60;
-  return `${String(minutes).padStart(2, '0')}' ${String(remainingSeconds).padStart(2, '0')}"`;
+  const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}min` : `${minutes} min`;
 }
 
 async function saveFinishPrintSetup() {
@@ -2162,7 +2315,7 @@ async function saveFinishPrintSetup() {
   const cloudFileRecords = selectedFinishFileRecords();
   const cloudFiles = cloudFileRecords.map((file) => file.name);
   if (!printerName) {
-    toast('Selecciona una impresora.');
+    toast(t('Selecciona una impresora.'));
     return false;
   }
 
@@ -2200,7 +2353,7 @@ async function saveFinishPrintSetup() {
   state.finishPrintDiscovery.files = cloudFileRecords;
   render();
   renderFinishPrintSetup();
-  toast('Cambios guardados correctamente.');
+  toast(t('Cambios guardados correctamente.'));
   return true;
 }
 
@@ -2245,7 +2398,7 @@ function selectedFinishPrinter() {
 }
 
 function renderFinishPrinterOptions(printers, selected) {
-  fields.finishPrinterSelect.innerHTML = '<option value="">Sin seleccionar</option>';
+  fields.finishPrinterSelect.innerHTML = html('<option value="">Sin seleccionar</option>');
   for (const printer of printers) {
     const option = document.createElement('option');
     option.value = printer.name;
@@ -2258,7 +2411,7 @@ function renderFinishPrinterOptions(printers, selected) {
 function renderFinishFiles(files, selectedFiles = []) {
   fields.finishFilesList.innerHTML = '';
   if (!files.length) {
-    fields.finishFilesList.innerHTML = '<p class="muted">No hay archivos sincronizados.</p>';
+    fields.finishFilesList.innerHTML = html('<p class="muted">No hay archivos sincronizados.</p>');
     return;
   }
   const selected = new Set(selectedFiles.flatMap((file) => typeof file === 'string'
@@ -2284,13 +2437,13 @@ function renderFinishFiles(files, selectedFiles = []) {
     const duration = document.createElement('strong');
     duration.className = 'finish-file-time';
     duration.textContent = printTime ? formatGcodeDuration(printTime) : '--';
-    duration.title = printTime ? `Tiempo de impresión: ${formatGcodeDuration(printTime)}` : 'Tiempo de impresión no disponible';
+    duration.title = printTime ? t`Tiempo de impresión: ${formatGcodeDuration(printTime)}` : t('Tiempo de impresión no disponible');
     duration.setAttribute('aria-label', duration.title);
     const usageCount = finishPrintUsageCount(record);
     const usage = document.createElement('strong');
     usage.className = `finish-file-usage ${usageCount < 50 ? 'is-low' : usageCount <= 100 ? 'is-medium' : 'is-high'}`;
     usage.textContent = `x${usageCount}`;
-    usage.title = usageCount === 1 ? '1 impresión virtual' : `${usageCount} impresiones virtuales`;
+    usage.title = usageCount === 1 ? t('1 impresión virtual') : t`${usageCount} impresiones virtuales`;
     usage.setAttribute('aria-label', usage.title);
     label.append(input, text, duration, usage);
     fields.finishFilesList.append(label);
@@ -2326,7 +2479,7 @@ async function loadDesigns(page = state.designs.page) {
   const result = await api(`/api/designs?${params.toString()}`);
   if (sequence !== designsRequestSequence) return;
   if (!result.ok) {
-    toast(result.error || 'No se pudieron cargar los diseños.');
+    toast(result.error || t('No se pudieron cargar los diseños.'));
     return;
   }
   state.designs = {
@@ -2406,7 +2559,7 @@ function renderScheduleTaskOptions() {
     state.schedule.taskId = 'all';
   }
 
-  fields.scheduleTaskFilter.replaceChildren(new Option('Todas', 'all'));
+  fields.scheduleTaskFilter.replaceChildren(new Option(t('Todas'), 'all'));
   for (const [taskId, label] of [...taskTypes.entries()].sort((left, right) => left[1].localeCompare(right[1], 'es'))) {
     fields.scheduleTaskFilter.add(new Option(label, taskId));
   }
@@ -2422,18 +2575,18 @@ function renderScheduleItems() {
   ));
 
   if (!visibleItems.length) {
-    fields.scheduleList.innerHTML = `<p class="muted">${state.schedule.items.length
-      ? 'No hay ejecuciones que coincidan con los filtros.'
-      : 'No hay ejecuciones programadas.'}</p>`;
+    fields.scheduleList.innerHTML = html`<p class="muted">${state.schedule.items.length
+      ? t('No hay ejecuciones que coincidan con los filtros.')
+      : t('No hay ejecuciones programadas.')}</p>`;
     return;
   }
 
   for (const item of visibleItems) {
     const row = document.createElement('div');
     row.className = `schedule-item schedule-${item.taskId || 'task'} schedule-${item.status || 'pending'}`;
-    row.innerHTML = `
+    row.innerHTML = html`
       <div>
-        <strong>${escapeHtml(item.label || 'Tarea')}</strong>
+        <strong>${escapeHtml(item.label || t('Tarea'))}</strong>
         <span>${escapeHtml(item.detail || '')}</span>
       </div>
       <div class="schedule-time">
@@ -2451,24 +2604,24 @@ function scheduleFilterStatus(status) {
   return 'pending';
 }
 
-function scheduleTaskTypeText(taskId, fallback = 'Tarea') {
+function scheduleTaskTypeText(taskId, fallback = t('Tarea')) {
   return ({
-    creality: 'Check-in diario',
-    finishPrint: 'Enviar una impresión',
-    modelDownloads: 'Descarga de diseños',
-    comments: 'Comentarios',
-    modelBoosts: 'Impulsar diseños',
-    modelLikes: 'Dar me gusta',
+    creality: t('Check-in diario'),
+    finishPrint: t('Enviar una impresión'),
+    modelDownloads: t('Descarga de diseños'),
+    comments: t('Comentarios'),
+    modelBoosts: t('Impulsar diseños'),
+    modelLikes: t('Dar me gusta'),
     madeToShine: 'Made to Shine',
-    modelCollections: 'Añadir a la colección'
-  })[taskId] || fallback || 'Tarea';
+    modelCollections: t('Añadir a la colección')
+  })[taskId] || fallback || t('Tarea');
 }
 
 async function runCheckinWithProgress() {
   await runWithProgress({
-    title: 'Check-in diario',
-    steps: ['Abriendo el navegador...', 'Haciendo check-in', 'Resultado'],
-    activeMessage: 'Accediendo al perfil y realizando el check-in...',
+    title: t('Check-in diario'),
+    steps: [t('Abriendo el navegador...'), t('Haciendo check-in'), t('Resultado')],
+    activeMessage: t('Accediendo al perfil y realizando el check-in...'),
     endpoint: '/api/tasks/creality/run'
   });
 }
@@ -2481,7 +2634,7 @@ async function loadModelCategories() {
 
   const result = await api('/api/tasks/model-downloads/categories');
   if (!result.ok) {
-    toast(result.message || result.error || 'No se pudieron cargar las categorías del catálogo.');
+    toast(result.message || result.error || t('No se pudieron cargar las categorías del catálogo.'));
     return;
   }
   state.modelCategories.available = Array.isArray(result.categories) ? result.categories : [];
@@ -2494,7 +2647,7 @@ function renderModelCategoryOptions() {
   if (!fields.modelsCategoryOptions || !fields.modelsCategorySummary) return;
   fields.modelsCategoryOptions.innerHTML = state.modelCategories.available.map((category, index) => {
     const checked = state.modelCategories.selected.includes(category.name) ? ' checked' : '';
-    return `
+    return html`
       <label class="models-category-option" for="models-category-${index}">
         <input id="models-category-${index}" type="checkbox" value="${escapeHtml(category.name)}"${checked}>
         <span>${escapeHtml(category.name)}</span>
@@ -2507,19 +2660,19 @@ function renderModelCategoryOptions() {
 function renderModelCategorySummary() {
   const count = state.modelCategories.selected.length;
   fields.modelsCategorySummary.textContent = count === 0
-    ? 'Todas las categorías'
+    ? t('Todas las categorías')
     : count === 1
       ? state.modelCategories.selected[0]
-      : `${count} categorías seleccionadas`;
+      : t`${count} categorías seleccionadas`;
 }
 
 async function runModelsWithProgress() {
   if (!(await saveConfig({ includeModels: true }))) return;
   fields.modelsConfigModal.hidden = true;
   await runWithProgress({
-    title: 'Descubrir diseños',
-    steps: ['Abriendo el catálogo...', 'Descargando diseños', 'Resultado'],
-    activeMessage: 'Buscando modelos nuevos y descargando archivos...',
+    title: t('Descubrir diseños'),
+    steps: [t('Abriendo el catálogo...'), t('Descargando diseños'), t('Resultado')],
+    activeMessage: t('Buscando modelos nuevos y descargando archivos...'),
     endpoint: '/api/tasks/model-downloads/run',
     body: { test: true },
     after: async () => loadDesigns(1)
@@ -2534,9 +2687,9 @@ async function runLikesWithProgress() {
   fields.likesConfigModal.hidden = true;
   try {
     await runWithProgress({
-      title: 'Dar me gusta',
-      steps: ['Abriendo el diseño...', 'Marcando me gusta', 'Resultado'],
-      activeMessage: 'Buscando un diseño y marcándolo con me gusta...',
+      title: t('Dar me gusta'),
+      steps: [t('Abriendo el diseño...'), t('Marcando me gusta'), t('Resultado')],
+      activeMessage: t('Buscando un diseño y marcándolo con me gusta...'),
       endpoint: '/api/tasks/model-likes/run',
       body: { test: true },
       after: async () => loadDesigns(state.designs.page)
@@ -2553,9 +2706,9 @@ async function runCollectionsWithProgress() {
   fields.collectionsConfigModal.hidden = true;
   try {
     await runWithProgress({
-      title: 'Añadir a la colección',
-      steps: ['Comprobando la colección...', 'Guardando el diseño por API', 'Resultado'],
-      activeMessage: 'Buscando un diseño pendiente y comprobando su recompensa...',
+      title: t('Añadir a la colección'),
+      steps: [t('Comprobando la colección...'), t('Guardando el diseño por API'), t('Resultado')],
+      activeMessage: t('Buscando un diseño pendiente y comprobando su recompensa...'),
       endpoint: '/api/tasks/model-collections/run',
       body: {},
       after: async () => loadDesigns(state.designs.page)
@@ -2572,7 +2725,7 @@ async function runWithProgress({ title, steps, activeMessage, endpoint, body, af
   setProgress('open', 'active');
   setProgress('checkin', 'pending');
   setProgress('result', 'pending');
-  $('#progress-message').textContent = 'Preparando ejecución manual...';
+  $('#progress-message').textContent = t('Preparando ejecución manual...');
 
   await pause(500);
   setProgress('open', 'done');
@@ -2584,8 +2737,8 @@ async function runWithProgress({ title, steps, activeMessage, endpoint, body, af
   setProgress('checkin', result.ok ? 'done' : 'error');
   setProgress('result', result.ok ? 'done' : 'error');
   $('#progress-message').textContent = result.ok
-    ? result.message || result.result?.message || 'Ejecución terminada correctamente.'
-    : result.message || result.error || 'La ejecución ha fallado.';
+    ? result.message || result.result?.message || t('Ejecución terminada correctamente.')
+    : result.message || result.error || t('La ejecución ha fallado.');
   await refresh();
   if (result.ok && after) await after();
 }
@@ -2593,11 +2746,11 @@ async function runWithProgress({ title, steps, activeMessage, endpoint, body, af
 async function openCrealityViewer() {
   const viewer = window.open('about:blank', '_blank');
   if (!viewer) {
-    toast('El navegador ha bloqueado la ventana emergente. Permite popups para abrir el visor remoto.');
+    toast(t('El navegador ha bloqueado la ventana emergente. Permite popups para abrir el visor remoto.'));
     return;
   }
 
-  viewer.document.write('<!doctype html><title>CC Tools</title><body style="margin:0;background:#0b0d10;color:#f4f7f6;font-family:system-ui;display:grid;place-items:center;height:100vh">Preparando Creality Cloud...</body>');
+  viewer.document.write(html('<!doctype html><title>CC Tools</title><body style="margin:0;background:#0b0d10;color:#f4f7f6;font-family:system-ui;display:grid;place-items:center;height:100vh">Preparando Creality Cloud...</body>'));
 
   const viewerWarmup = fetch(`/novnc/vnc.html?preflight=${Date.now()}`, {
     cache: 'no-store',
@@ -2608,7 +2761,7 @@ async function openCrealityViewer() {
     await viewerWarmup;
     viewer.location.href = result.url;
     retryViewerConnection(viewer, result.url);
-    toast('Creality Cloud abierto en el visor remoto.');
+    toast(t('Creality Cloud abierto en el visor remoto.'));
   } else {
     viewer.close();
     toast(result.error);
@@ -2683,7 +2836,7 @@ function render() {
   renderShopOrders(state.config.shopOrders || {});
   renderCrealityProfile(state.config.crealityProfile || {});
   renderFavoriteProfiles(state.config.crealityFavorites || []);
-  renderDesignFavoriteAuthorFilter(state.config.crealityFavorites || []);
+  renderDesignFavoriteAuthorFilter(effectiveFavoriteAuthors(state.config));
 
   renderLastExecution(fields.lastRun, checkin);
   fields.crealityEnabled.checked = checkin.enabled;
@@ -2691,12 +2844,13 @@ function render() {
   fields.windowEnd.value = checkin.windowEnd;
   renderTimezoneOptions(state.config.timezone || checkin.timezone || 'Europe/Madrid');
   fields.sessionAutoLogin.checked = state.config.crealitySession?.autoLoginEnabled === true;
+  fields.sessionLanguage.value = state.config.interface?.language || 'auto';
   renderDailyCounters();
 
   renderLastExecution(fields.finishPrintLastRun, finishPrint);
   fields.finishPrintEnabled.checked = finishPrint.enabled;
   fields.finishPrintEnabled.disabled = false;
-  fields.finishPrintEnabled.closest('label').title = 'Activar envío de impresiones';
+  fields.finishPrintEnabled.closest('label').title = t('Activar envío de impresiones');
   renderLastExecution(fields.modelsLastRun, models);
   fields.modelsEnabled.checked = models.enabled;
   fields.modelsWindowStart.value = models.windowStart;
@@ -2806,14 +2960,14 @@ function renderTimezoneOptions(selectedTimezone = 'Europe/Madrid') {
     .filter((timezone) => !preferredSet.has(timezone))
     .sort((left, right) => left.localeCompare(right));
   fields.sessionTimezone.innerHTML = [
-    `<optgroup label="Zonas habituales">${preferred.map(timezoneOption).join('')}</optgroup>`,
-    `<optgroup label="Todas las zonas">${remaining.map(timezoneOption).join('')}</optgroup>`
+    html`<optgroup label="Zonas habituales">${preferred.map(timezoneOption).join('')}</optgroup>`,
+    html`<optgroup label="Todas las zonas">${remaining.map(timezoneOption).join('')}</optgroup>`
   ].join('');
   fields.sessionTimezone.value = selected;
 }
 
 function timezoneOption(timezone) {
-  return `<option value="${escapeHtml(timezone)}">${escapeHtml(timezone)}</option>`;
+  return html`<option value="${escapeHtml(timezone)}">${escapeHtml(timezone)}</option>`;
 }
 
 function notificationSuccessFields() {
@@ -2868,8 +3022,8 @@ function renderPointsCounter(points) {
   const earnedToday = (Array.isArray(points.transactions) ? points.transactions : [])
     .filter((transaction) => transaction?.date === today && Number(transaction?.amount) > 0)
     .reduce((sum, transaction) => sum + Number(transaction.amount), 0);
-  fields.pointsTotal.textContent = hasTotal ? new Intl.NumberFormat('es-ES').format(total) : '-';
-  fields.pointsToday.textContent = `+${new Intl.NumberFormat('es-ES').format(earnedToday)}`;
+  fields.pointsTotal.textContent = hasTotal ? new Intl.NumberFormat(getLocale()).format(total) : '-';
+  fields.pointsToday.textContent = `+${new Intl.NumberFormat(getLocale()).format(earnedToday)}`;
   fields.pointsCounter.classList.toggle('is-stale', points.status === 'stale');
   const goal = state.config?.shopGoal || {};
   const goalPoints = Number(goal.points);
@@ -2878,11 +3032,11 @@ function renderPointsCounter(points) {
     : 0;
   fields.pointsCounter.classList.toggle('has-goal', Boolean(goal.productId && goalPoints > 0));
   fields.pointsGoalProgress.style.width = `${goalProgress}%`;
-  const updated = points.updatedAt ? formatDate(points.updatedAt) : 'pendiente de la primera comprobación';
-  fields.pointsCounter.title = `Puntos de Creality Cloud · actualizado ${updated}`;
+  const updated = points.updatedAt ? formatDate(points.updatedAt) : t('pendiente de la primera comprobación');
+  fields.pointsCounter.title = t`Puntos de Creality Cloud · actualizado ${updated}`;
   fields.pointsCounter.setAttribute(
     'aria-label',
-    hasTotal ? `${total} puntos totales, ${earnedToday} sumados hoy` : 'Puntos pendientes de comprobación'
+    hasTotal ? t`${total} puntos totales, ${earnedToday} sumados hoy` : t('Puntos pendientes de comprobación')
   );
 }
 
@@ -2905,17 +3059,17 @@ function renderShopGoal(goal = {}) {
     && state.selectedShopProductId === storedProduct.id
     && !options.some((item) => item.id === storedProduct.id)) options.push(storedProduct);
   fields.pointsShopProduct.innerHTML = [
-    '<option value="">Selecciona tu objetivo</option>',
-    ...options.map((product) => `<option value="${escapeHtml(product.id)}" ${product.id === state.selectedShopProductId ? 'selected' : ''}>${escapeHtml(product.name)} · ${formatPoints(product.points)} puntos${product.available === false ? ' · No disponible' : ''}</option>`)
+    html('<option value="">Selecciona tu objetivo</option>'),
+    ...options.map((product) => html`<option value="${escapeHtml(product.id)}" ${product.id === state.selectedShopProductId ? 'selected' : ''}>${escapeHtml(product.name)} · ${formatPoints(product.points)} puntos${product.available === false ? t(' · No disponible') : ''}</option>`)
   ].join('');
   const selectedRegion = state.shopRegions.find((region) => region.code === state.selectedShopRegion);
-  fields.pointsShopRegionValue.innerHTML = selectedRegion ? `
-    ${selectedRegion.imageUrl ? `<span class="points-shop-region-flag"><img src="${escapeHtml(selectedRegion.imageUrl)}" alt=""></span>` : ''}
+  fields.pointsShopRegionValue.innerHTML = selectedRegion ? html`
+    ${selectedRegion.imageUrl ? html`<span class="points-shop-region-flag"><img src="${escapeHtml(selectedRegion.imageUrl)}" alt=""></span>` : ''}
     <span>${escapeHtml(selectedRegion.code)}</span>
-  ` : '<span>Región</span>';
-  fields.pointsShopRegionMenu.innerHTML = state.shopRegions.map((region) => `
+  ` : html('<span>Región</span>');
+  fields.pointsShopRegionMenu.innerHTML = state.shopRegions.map((region) => html`
     <button class="points-shop-region-option" type="button" role="option" data-shop-region="${escapeHtml(region.code)}" aria-selected="${region.code === state.selectedShopRegion}">
-      ${region.imageUrl ? `<span class="points-shop-region-flag"><img src="${escapeHtml(region.imageUrl)}" alt=""></span>` : '<span class="points-shop-region-image-placeholder"></span>'}
+      ${region.imageUrl ? html`<span class="points-shop-region-flag"><img src="${escapeHtml(region.imageUrl)}" alt=""></span>` : html('<span class="points-shop-region-image-placeholder"></span>')}
       <span>${escapeHtml(region.code)}</span>
     </button>
   `).join('');
@@ -2933,20 +3087,20 @@ function renderShopGoal(goal = {}) {
   const goalProgressLabel = `${Math.round(goalProgress)}%`;
   fields.programPointsShopGoal.disabled = !selected || selected.available === false || !state.selectedShopRegion;
   fields.pointsShopProductPreview.hidden = !selected;
-  fields.pointsShopProductPreview.innerHTML = selected ? `
-    ${selected.imageUrl ? `<img src="${escapeHtml(selected.imageUrl)}" alt="">` : '<span class="points-shop-product-placeholder"></span>'}
+  fields.pointsShopProductPreview.innerHTML = selected ? html`
+    ${selected.imageUrl ? html`<img src="${escapeHtml(selected.imageUrl)}" alt="">` : html('<span class="points-shop-product-placeholder"></span>')}
     <div class="points-shop-product-preview-details">
       <strong>${escapeHtml(selected.name)}</strong>
-      ${scheduledForSelected ? `
+      ${scheduledForSelected ? html`
         <div class="points-shop-goal-progress" role="progressbar" aria-label="Progreso del objetivo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(goalProgress)}">
           <span class="points-shop-goal-progress-fill" style="width: ${goalProgress}%"></span>
           <span class="points-shop-goal-progress-label">${goalProgressLabel}</span>
           <span class="points-shop-goal-progress-points ${goalProgress > 50 ? 'is-over-half' : ''}">${formatPoints(selected.points)} puntos</span>
         </div>
       ` : ''}
-      ${scheduledForSelected ? '' : `<span class="points-shop-product-points">${formatPoints(selected.points)} puntos</span>`}
+      ${scheduledForSelected ? '' : html`<span class="points-shop-product-points">${formatPoints(selected.points)} puntos</span>`}
     </div>
-    ${scheduledForSelected ? `
+    ${scheduledForSelected ? html`
       <div class="points-shop-schedule-actions">
         <span class="points-shop-scheduled-icon" title="Canje programado" aria-label="Canje programado"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M256 512A256 256 0 1 0 256 0a256 256 0 1 0 0 512zM232 120c0-13.3 10.7-24 24-24s24 10.7 24 24V243.2l71.1 47.4c11 7.4 14 22.3 6.7 33.3s-22.3 14-33.3 6.7l-81.8-54.5c-6.7-4.5-10.7-12-10.7-20V120z"/></svg></span>
         <button class="points-shop-cancel-goal" type="button" data-cancel-shop-goal title="Eliminar programación" aria-label="Eliminar programación del canje"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32S433.7 32 416 32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 48 45H346.8c25.4 0 46.5-19.7 48-45L416 128z"/></svg></button>
@@ -2962,33 +3116,33 @@ function renderShopOrders(value = {}) {
   const orders = (Array.isArray(value.items) ? value.items : []).filter((order) => !order.archived);
   if (!orders.length) {
     const message = value.lastStatus === 'error'
-      ? 'No se pudieron actualizar los pedidos. Se conservará la última información disponible.'
-      : 'No hay pedidos pendientes de seguimiento.';
-    fields.pointsShopOrdersList.innerHTML = `<p class="points-shop-orders-empty">${escapeHtml(message)}</p>`;
+      ? t('No se pudieron actualizar los pedidos. Se conservará la última información disponible.')
+      : t('No hay pedidos pendientes de seguimiento.');
+    fields.pointsShopOrdersList.innerHTML = html`<p class="points-shop-orders-empty">${escapeHtml(message)}</p>`;
     return;
   }
 
-  fields.pointsShopOrdersList.innerHTML = orders.map((order) => `
+  fields.pointsShopOrdersList.innerHTML = orders.map((order) => html`
     <article class="points-shop-order is-${escapeHtml(order.statusKind || 'neutral')}">
       ${order.imageUrl
-        ? `<img class="points-shop-order-image" src="${escapeHtml(order.imageUrl)}" alt="">`
-        : '<span class="points-shop-order-image points-shop-order-image-placeholder"></span>'}
+        ? html`<img class="points-shop-order-image" src="${escapeHtml(order.imageUrl)}" alt="">`
+        : html('<span class="points-shop-order-image points-shop-order-image-placeholder"></span>')}
       <div class="points-shop-order-details">
         <strong>${escapeHtml(order.title)}</strong>
         <span class="points-shop-order-price"><img src="/assets/points.png" alt="">${formatPoints(order.points)} puntos</span>
         ${order.statusKind === 'available' && order.useUrl
-          ? `<a class="points-shop-order-status points-shop-order-status-link" href="${escapeHtml(order.useUrl)}" target="_blank" rel="noopener noreferrer" title="Usar ahora">
-              <span>${escapeHtml(order.status)}</span>
+          ? html`<a class="points-shop-order-status points-shop-order-status-link" href="${escapeHtml(order.useUrl)}" target="_blank" rel="noopener noreferrer" title="Usar ahora">
+              <span>${escapeHtml(t(order.status))}</span>
               <svg viewBox="0 0 512 512" aria-hidden="true"><path d="M320 0c-17.7 0-32 14.3-32 32s14.3 32 32 32H402.7L201.4 265.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L448 109.3V192c0 17.7 14.3 32 32 32s32-14.3 32-32V32c0-17.7-14.3-32-32-32H320zM80 32C35.8 32 0 67.8 0 112V432c0 44.2 35.8 80 80 80H400c44.2 0 80-35.8 80-80V320c0-17.7-14.3-32-32-32s-32 14.3-32 32V432c0 8.8-7.2 16-16 16H80c-8.8 0-16-7.2-16-16V112c0-8.8 7.2-16 16-16H192c17.7 0 32-14.3 32-32s-14.3-32-32-32H80z"/></svg>
             </a>`
-          : `<span class="points-shop-order-status">${escapeHtml(order.status)}</span>`}
+          : html`<span class="points-shop-order-status">${escapeHtml(t(order.status))}</span>`}
       </div>
-      ${order.statusKind === 'shipped' ? `
+      ${order.statusKind === 'shipped' ? html`
         <button class="points-shop-order-archive" type="button" data-archive-shop-order="${escapeHtml(order.id)}" title="Archivar pedido" aria-label="Archivar ${escapeHtml(order.title)}">
           <svg viewBox="0 0 448 512" aria-hidden="true"><path d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z"/></svg>
         </button>
       ` : ''}
-      ${order.statusKind === 'available' || order.status === 'Cancelado' ? `
+      ${order.statusKind === 'available' || order.status === 'Cancelado' ? html`
         <button class="points-shop-order-dismiss" type="button" data-dismiss-shop-order="${escapeHtml(order.id)}" title="Eliminar del seguimiento" aria-label="Eliminar ${escapeHtml(order.title)} del seguimiento">
           <svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32S433.7 32 416 32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 48 45H346.8c25.4 0 46.5-19.7 48-45L416 128z"/></svg>
         </button>
@@ -3004,11 +3158,11 @@ function setShopRegionMenu(open) {
 }
 
 function shopGoalStatusText(goal) {
-  if (goal.lastStatus === 'submitting') return 'Canje iniciado. Si se interrumpió, revisa los pedidos de Creality Cloud antes de volver a pulsar Programar.';
-  if (goal.lastStatus === 'paused') return goal.lastMessage || 'Canje pausado. Revisa los pedidos antes de volver a pulsar Programar.';
-  if (goal.lastStatus === 'success') return `Canje completado el ${formatDate(goal.redeemedAt)}.`;
-  if (goal.lastStatus === 'unavailable') return 'Objetivo no disponible temporalmente. Se volverá a comprobar.';
-  if (goal.lastStatus === 'error') return `Último intento: ${goal.lastMessage || 'no se pudo completar el canje'}`;
+  if (goal.lastStatus === 'submitting') return t('Canje iniciado. Si se interrumpió, revisa los pedidos de Creality Cloud antes de volver a pulsar Programar.');
+  if (goal.lastStatus === 'paused') return goal.lastMessage || t('Canje pausado. Revisa los pedidos antes de volver a pulsar Programar.');
+  if (goal.lastStatus === 'success') return t`Canje completado el ${formatDate(goal.redeemedAt)}.`;
+  if (goal.lastStatus === 'unavailable') return t('Objetivo no disponible temporalmente. Se volverá a comprobar.');
+  if (goal.lastStatus === 'error') return t`Último intento: ${goal.lastMessage || t('no se pudo completar el canje')}`;
   if (goal.enabled) return '';
   return '';
 }
@@ -3022,13 +3176,13 @@ function renderCrealityProfile(profile = {}) {
   const sessionOpen = typeof explicitSession === 'boolean'
     ? explicitSession && !sessionClosedByHealth
     : Boolean(userId) && !sessionClosedByHealth;
-  const sessionLabel = sessionOpen ? 'Abierta' : 'Cerrada';
+  const sessionLabel = sessionOpen ? t('Abierta') : t('Cerrada');
   fields.crealitySessionIndicator.classList.toggle('is-open', sessionOpen);
-  fields.crealitySessionIndicator.title = `Sesión: ${sessionLabel}`;
-  fields.crealityUserAvatar.title = `${name || 'Usuario de Creality Cloud'} · Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`;
+  fields.crealitySessionIndicator.title = t`Sesión: ${sessionLabel}`;
+  fields.crealityUserAvatar.title = t`${name || t('Usuario de Creality Cloud')} · Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`;
   fields.crealityUserAvatar.setAttribute('aria-label', name
-    ? `Usuario de Creality Cloud: ${name}. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`
-    : `Usuario de Creality Cloud. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`);
+    ? t`Usuario de Creality Cloud: ${name}. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`
+    : t`Usuario de Creality Cloud. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`);
   if (userId) {
     fields.crealityProfileLink.href = `https://www.crealitycloud.com/es/user/${encodeURIComponent(userId)}`;
     fields.crealityProfileLink.removeAttribute('aria-disabled');
@@ -3050,20 +3204,21 @@ function renderCrealityProfile(profile = {}) {
 }
 
 function renderFavoriteProfiles(profiles = []) {
-  fields.favoriteProfilesList.innerHTML = profiles.map((profile) => {
-    const name = String(profile.name || 'Perfil de Creality Cloud').trim();
+  const orderedProfiles = [...profiles].sort((a, b) => Number(String(b.userId) === DEFAULT_FAVORITE_USER_ID) - Number(String(a.userId) === DEFAULT_FAVORITE_USER_ID));
+  const cards = orderedProfiles.map((profile) => {
+    const name = String(profile.name || t('Perfil de Creality Cloud')).trim();
     const initial = name.charAt(0).toLocaleUpperCase('es-ES') || '?';
     const avatar = profile.avatarUrl
-      ? `<img src="${escapeHtml(profile.avatarUrl)}" alt="" loading="lazy">`
+      ? html`<img src="${escapeHtml(profile.avatarUrl)}" alt="" loading="lazy">`
       : '';
     const isDefault = profile.isDefault || String(profile.userId || '') === DEFAULT_FAVORITE_USER_ID;
     const remove = isDefault
-      ? '<button class="favorite-profile-default" type="button" title="Perfil favorito predeterminado" aria-label="Perfil favorito predeterminado"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M241 87.1l15 20.7 15-20.7C296 52.5 336.2 32 378.9 32 452.4 32 512 91.6 512 165.1l0 2.6c0 112.2-139.9 242.5-212.9 298.2-12.4 9.4-27.6 14.1-43.1 14.1s-30.8-4.6-43.1-14.1C139.9 410.2 0 279.9 0 167.7l0-2.6C0 91.6 59.6 32 133.1 32 175.8 32 216 52.5 241 87.1z"/></svg></button>'
-      : `<button class="favorite-profile-remove" type="button" data-remove-favorite="${escapeHtml(profile.userId)}" title="Eliminar de favoritos" aria-label="Eliminar ${escapeHtml(name)} de favoritos"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 48 45H346.8c25.4 0 46.5-19.7 48-45L416 128z"/></svg></button>`;
+      ? html('<button class="favorite-profile-default" type="button" title="Perfil favorito predeterminado" aria-label="Perfil favorito predeterminado"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M241 87.1l15 20.7 15-20.7C296 52.5 336.2 32 378.9 32 452.4 32 512 91.6 512 165.1l0 2.6c0 112.2-139.9 242.5-212.9 298.2-12.4 9.4-27.6 14.1-43.1 14.1s-30.8-4.6-43.1-14.1C139.9 410.2 0 279.9 0 167.7l0-2.6C0 91.6 59.6 32 133.1 32 175.8 32 216 52.5 241 87.1z"/></svg></button>')
+      : html`<button class="favorite-profile-remove" type="button" data-remove-favorite="${escapeHtml(profile.userId)}" title="Eliminar de favoritos" aria-label="Eliminar ${escapeHtml(name)} de favoritos"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 48 45H346.8c25.4 0 46.5-19.7 48-45L416 128z"/></svg></button>`;
     const status = favoriteIndexStatus(profile.indexStatus);
     const indexedCount = Math.max(0, Number(profile.indexedModelCount) || 0);
     const lastIndexed = profile.lastModelIndexedAt ? formatShortDate(profile.lastModelIndexedAt) : '-';
-    return `<article class="favorite-profile-card">
+    return html`<article class="favorite-profile-card">
       <a class="favorite-profile-link" href="${escapeHtml(profile.profileUrl)}" target="_blank" rel="noreferrer">
         <span class="favorite-profile-avatar"><span>${escapeHtml(initial)}</span>${avatar}</span>
         <span class="favorite-profile-identity"><strong>${escapeHtml(name)}</strong><small>ID ${escapeHtml(profile.userId)}</small></span>
@@ -3075,7 +3230,12 @@ function renderFavoriteProfiles(profiles = []) {
       </div>
       ${remove}
     </article>`;
-  }).join('');
+  });
+  const defaultIndex = orderedProfiles.findIndex(profile => String(profile.userId) === DEFAULT_FAVORITE_USER_ID);
+  cards.splice(defaultIndex + 1, 0, communityCard(state.config || {}));
+  fields.favoriteProfilesList.innerHTML = cards.join('');
+  communityUi.render();
+  renderDesignFavoriteAuthorFilter(effectiveFavoriteAuthors(state.config || {}));
 
   for (const image of fields.favoriteProfilesList.querySelectorAll('img')) {
     image.addEventListener('error', () => { image.hidden = true; });
@@ -3084,18 +3244,18 @@ function renderFavoriteProfiles(profiles = []) {
 
 function favoriteIndexStatus(value) {
   return ({
-    pending: { key: 'pending', label: 'Pendiente' },
-    syncing: { key: 'syncing', label: 'Indexando' },
-    ready: { key: 'ready', label: 'Actualizado' },
-    empty: { key: 'ready', label: 'Sin diseños' },
+    pending: { key: 'pending', label: t('Pendiente') },
+    syncing: { key: 'syncing', label: t('Indexando') },
+    ready: { key: 'ready', label: t('Actualizado') },
+    empty: { key: 'ready', label: t('Sin diseños') },
     error: { key: 'error', label: 'Error' }
-  })[value] || { key: 'pending', label: 'Pendiente' };
+  })[value] || { key: 'pending', label: t('Pendiente') };
 }
 
 async function addFavoriteProfile() {
   const url = fields.favoriteProfileUrl.value.trim();
   if (!url) {
-    toast('Introduce la URL del perfil de Creality Cloud.');
+    toast(t('Introduce la URL del perfil de Creality Cloud.'));
     return;
   }
 
@@ -3110,7 +3270,7 @@ async function addFavoriteProfile() {
     state.config.crealityFavorites = result.favorites;
     fields.favoriteProfileUrl.value = '';
     renderFavoriteProfiles(result.favorites);
-    toast('Perfil añadido a favoritos.');
+    toast(t('Perfil añadido a favoritos.'));
   } finally {
     button.disabled = false;
   }
@@ -3133,8 +3293,8 @@ async function refreshFavoriteProfiles() {
     setFavoriteRefreshButtonLoading(true);
     startFavoriteRefreshPolling();
     toast(result.alreadyRunning
-      ? 'La actualización de perfiles continúa en segundo plano.'
-      : 'Actualización de perfiles iniciada en segundo plano.');
+      ? t('La actualización de perfiles continúa en segundo plano.')
+      : t('Actualización de perfiles iniciada en segundo plano.'));
   } finally {
     if (!started) setFavoriteRefreshButtonLoading(false);
   }
@@ -3169,7 +3329,7 @@ function startFavoriteRefreshPolling() {
 function setFavoriteRefreshButtonLoading(loading, label = 'Actualizando...') {
   const button = $('#refresh-favorite-profiles');
   button.disabled = loading;
-  button.textContent = loading ? label : 'Actualizar';
+  button.textContent = loading ? label : t('Actualizar');
   button.setAttribute('aria-busy', String(loading));
 }
 
@@ -3202,9 +3362,9 @@ function renderPointsHistory(points = {}) {
     const occurrenceKey = pointTransactionOccurrenceKey(transaction);
     const storedTask = legacyDoubleCheckins.has(occurrenceKey)
       && !transaction.sourceType
-      && pointsTaskLabel(transaction.type) === 'Descargas realizadas'
-      ? 'Check-in diario'
-      : transaction.type || transaction.sourceType || 'Otros';
+      && pointsTaskLabel(transaction.type) === t('Descargas realizadas')
+      ? t('Check-in diario')
+      : transaction.type || transaction.sourceType || t('Otros');
     const task = pointsTaskLabel(storedTask, amount);
     byTask.set(task, (byTask.get(task) || 0) + amount);
   }
@@ -3213,7 +3373,7 @@ function renderPointsHistory(points = {}) {
   fields.pointsHistoryChart.innerHTML = periods.map((period) => {
     const amount = totals[period.key];
     const height = Math.max(4, Math.round((amount / max) * 100));
-    return `<div class="points-history-bar ${period.key === currentKey ? 'is-current' : ''} ${period.key === selectedKey ? 'is-selected' : ''}" data-period-key="${escapeHtml(period.key)}" role="button" tabindex="0" title="${escapeHtml(period.title)}: ${formatPoints(amount)} puntos" aria-label="${escapeHtml(period.title)}: ${formatPoints(amount)} puntos">
+    return html`<div class="points-history-bar ${period.key === currentKey ? 'is-current' : ''} ${period.key === selectedKey ? 'is-selected' : ''}" data-period-key="${escapeHtml(period.key)}" role="button" tabindex="0" title="${escapeHtml(period.title)}: ${formatPoints(amount)} puntos" aria-label="${escapeHtml(period.title)}: ${formatPoints(amount)} puntos">
       <div class="points-history-bar-value">${formatPoints(amount)}</div>
       <span style="height:${height}%"></span>
       <small>${escapeHtml(period.label)}</small>
@@ -3222,10 +3382,10 @@ function renderPointsHistory(points = {}) {
 
   const rows = limitPointSummaryRows([...byTask.entries()].sort((left, right) => right[1] - left[1]));
   const selectedPeriod = periods.find((period) => period.key === selectedKey) || periods[periods.length - 1];
-  fields.pointsSummaryPeriod.innerHTML = `<span>${escapeHtml(selectedPeriod.label)}</span><strong>+${formatPoints(totals[selectedKey])} pts</strong>`;
+  fields.pointsSummaryPeriod.innerHTML = html`<span>${escapeHtml(selectedPeriod.label)}</span><strong>+${formatPoints(totals[selectedKey])} pts</strong>`;
   fields.pointsTaskSummary.innerHTML = rows.length
-    ? `<table class="points-summary-table"><tbody>${rows.map(([task, amount]) => `<tr><th scope="row">${escapeHtml(task)}</th><td>+${formatPoints(amount)}</td></tr>`).join('')}</tbody></table>`
-    : '<p class="muted">Todavía no hay movimientos de puntos disponibles.</p>';
+    ? html`<table class="points-summary-table"><tbody>${rows.map(([task, amount]) => html`<tr><th scope="row">${escapeHtml(task)}</th><td>+${formatPoints(amount)}</td></tr>`).join('')}</tbody></table>`
+    : html('<p class="muted">Todavía no hay movimientos de puntos disponibles.</p>');
   for (const button of $$('.points-unit-button')) {
     button.classList.toggle('is-active', button.dataset.pointsUnit === state.pointsHistory.unit);
   }
@@ -3236,7 +3396,7 @@ function legacyDoubleCheckinKeys(transactions) {
   const groups = new Map();
   for (const transaction of transactions) {
     if (transaction?.sourceType || Number(transaction?.amount) <= 1) continue;
-    const task = pointsTaskLabel(transaction?.type || 'Otros');
+    const task = pointsTaskLabel(transaction?.type || t('Otros'));
     if (task !== 'Check-in diario' && task !== 'Descargas realizadas') continue;
     const key = pointTransactionOccurrenceKey(transaction);
     const tasks = groups.get(key) || new Set();
@@ -3244,7 +3404,7 @@ function legacyDoubleCheckinKeys(transactions) {
     groups.set(key, tasks);
   }
   return new Set([...groups.entries()]
-    .filter(([, tasks]) => tasks.has('Check-in diario') && tasks.has('Descargas realizadas'))
+    .filter(([, tasks]) => tasks.has(t('Check-in diario')) && tasks.has(t('Descargas realizadas')))
     .map(([key]) => key));
 }
 
@@ -3260,31 +3420,33 @@ function limitPointSummaryRows(rows, maximum = 7) {
   const otherAmount = rows.reduce((total, [task, amount]) => (
     visibleTasks.has(task) ? total : total + amount
   ), 0);
-  return [...visibleRows, ['Otros', otherAmount]];
+  return [...visibleRows, [t('Otros'), otherAmount]];
 }
 
 function pointsTaskLabel(value, amount = 0) {
   const task = String(value || '').replace(/\s+/g, ' ').trim();
   const normalized = task.toLowerCase();
-  if (normalized === 'convert') return 'Conversión';
-  if (normalized === 'add a device') return 'Añadir dispositivo';
-  if (normalized === 'edit profile') return 'Completar perfil';
-  if (normalized === 'upload models') return 'Subida de diseños';
-  if (/lucky draw|lottery|loter[ií]a|raffle/.test(normalized)) return 'Lotería';
-  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:got the support|impulsos|impulsos recibidos)$/.test(normalized)) return 'Impulsos recibidos';
-  if (/model has reached \d+ usage|ha alcanzado \d+ usos|reached \d+ usage|^descargas(?: de tus diseños| recibidas)?$/.test(normalized)) return 'Descargas recibidas';
-  if (/^download models$|^descargas realizadas$/.test(normalized)) return 'Descargas realizadas';
-  if (normalized === 'descarga de diseños') return Number(amount) > 1 ? 'Descargas recibidas' : 'Descargas realizadas';
-  if (/download|descarga/.test(normalized)) return 'Descargas realizadas';
-  if (/like|me gusta|favorite|favorito/.test(normalized)) return 'Dar me gusta';
-  if (/comment|comentario/.test(normalized)) return 'Comentarios';
-  if (/finish|print|impres|imprimir/.test(normalized)) return 'Enviar una impresión';
-  if (/^model boost$|^impulsos dados$/.test(normalized)) return 'Impulsos dados';
-  if (normalized === 'impulsar diseños') return Number(amount) > 1 ? 'Impulsos recibidos' : 'Impulsos dados';
-  if (/boost|impuls/.test(normalized)) return 'Impulsos dados';
-  if (/check.?in|checkin|registro diario/.test(normalized)) return 'Check-in diario';
-  if (/collection|colecci/.test(normalized)) return 'Añadir a la colección';
-  return task || 'Otros';
+  if (/^qualified model points reward\b/.test(normalized)) return t('Modelos cualificados');
+  if (normalized === 'convert') return t('Conversión');
+  if (normalized === 'add a device') return t('Añadir dispositivo');
+  if (normalized === 'edit profile') return t('Completar perfil');
+  if (normalized === 'upload models') return t('Subida de diseños');
+  if (/^add(?: a)? make$/.test(normalized)) return t('Valoración');
+  if (/lucky draw|lottery|loter[ií]a|raffle/.test(normalized)) return t('Lotería');
+  if (/model has received the support of|ha recibido el apoyo de|support of/.test(normalized) || /^(?:got the support|impulsos|impulsos recibidos)$/.test(normalized)) return t('Impulsos recibidos');
+  if (/model has reached \d+ usage|ha alcanzado \d+ usos|reached \d+ usage|^descargas(?: de tus diseños| recibidas)?$/.test(normalized)) return t('Descargas recibidas');
+  if (/^download models$|^descargas realizadas$/.test(normalized)) return t('Descargas realizadas');
+  if (normalized === 'descarga de diseños') return Number(amount) > 1 ? t('Descargas recibidas') : t('Descargas realizadas');
+  if (/download|descarga/.test(normalized)) return t('Descargas realizadas');
+  if (/like|me gusta|favorite|favorito/.test(normalized)) return t('Dar me gusta');
+  if (/comment|comentario/.test(normalized)) return t('Comentarios');
+  if (/finish|print|impres|imprimir/.test(normalized)) return t('Enviar una impresión');
+  if (/^model boost$|^impulsos dados$/.test(normalized)) return t('Impulsos dados');
+  if (normalized === 'impulsar diseños') return Number(amount) > 1 ? t('Impulsos recibidos') : t('Impulsos dados');
+  if (/boost|impuls/.test(normalized)) return t('Impulsos dados');
+  if (/check.?in|checkin|registro diario/.test(normalized)) return t('Check-in diario');
+  if (/collection|colecci/.test(normalized)) return t('Añadir a la colección');
+  return task || t('Otros');
 }
 
 function buildPointPeriods(unit, offset, timezone) {
@@ -3340,29 +3502,29 @@ function dateFromKey(value) {
 
 function pointPeriodLabel(start, unit, timezone) {
   let label;
-  if (unit === 'years') label = new Intl.DateTimeFormat('es-ES', { timeZone: timezone, year: 'numeric' }).format(start);
-  else if (unit === 'months') label = new Intl.DateTimeFormat('es-ES', { timeZone: timezone, month: 'short', year: '2-digit' }).format(start).replace('.', '');
-  else if (unit === 'weeks') label = new Intl.DateTimeFormat('es-ES', { timeZone: timezone, day: '2-digit', month: 'short' }).format(start).replace('.', '');
-  else label = new Intl.DateTimeFormat('es-ES', { timeZone: timezone, weekday: 'short', day: 'numeric' }).format(start).replace('.', '');
+  if (unit === 'years') label = new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, year: 'numeric' }).format(start);
+  else if (unit === 'months') label = new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, month: 'short', year: '2-digit' }).format(start).replace('.', '');
+  else if (unit === 'weeks') label = new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, day: '2-digit', month: 'short' }).format(start).replace('.', '');
+  else label = new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, weekday: 'short', day: 'numeric' }).format(start).replace('.', '');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 function pointPeriodTitle(start, end, unit, timezone) {
-  if (unit === 'years') return new Intl.DateTimeFormat('es-ES', { timeZone: timezone, year: 'numeric' }).format(start);
-  if (unit === 'months') return new Intl.DateTimeFormat('es-ES', { timeZone: timezone, month: 'long', year: 'numeric' }).format(start);
+  if (unit === 'years') return new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, year: 'numeric' }).format(start);
+  if (unit === 'months') return new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, month: 'long', year: 'numeric' }).format(start);
   return `${formatPointsDate(localDateKey(start, timezone), timezone)} - ${formatPointsDate(localDateKey(end, timezone), timezone)}`;
 }
 
 function formatPoints(value) {
-  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 }).format(value);
+  return new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 0 }).format(value);
 }
 
 function formatPointsDate(date, timezone) {
-  return new Intl.DateTimeFormat('es-ES', { timeZone: timezone, day: '2-digit', month: '2-digit' }).format(new Date(`${date}T12:00:00`));
+  return new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, day: '2-digit', month: '2-digit' }).format(new Date(`${date}T12:00:00`));
 }
 
 function formatPointsChartDate(date, timezone) {
-  return new Intl.DateTimeFormat('es-ES', { timeZone: timezone, weekday: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`)).replace('.', '');
+  return new Intl.DateTimeFormat(getLocale(), { timeZone: timezone, weekday: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`)).replace('.', '');
 }
 
 function localDateKey(date, timezone) {
@@ -3381,27 +3543,27 @@ function renderHealthSummary() {
   const paused = health.state === 'paused';
   const degraded = health.state === 'degraded';
   const sessionRequired = paused && health.reasonCode === 'LOGIN_REQUIRED';
-  const status = sessionRequired ? 'Sesión cerrada' : paused ? 'Detenido' : degraded ? 'Intermitente' : 'Activo';
+  const status = sessionRequired ? t('Sesión cerrada') : paused ? t('Detenido') : degraded ? t('Intermitente') : t('Activo');
   const pauseDetail = sessionRequired
-    ? 'Automatizaciones pausadas hasta que vuelvas a iniciar sesión'
+    ? t('Automatizaciones pausadas hasta que vuelvas a iniciar sesión')
     : paused && health.pausedUntil
-    ? `Hasta ${formatDate(health.pausedUntil)}${health.pauseSource === 'retry-after' ? ' · indicado por Retry-After' : ''}`
+    ? t`Hasta ${formatDate(health.pausedUntil)}${health.pauseSource === 'retry-after' ? t(' · indicado por Retry-After') : ''}`
     : paused ? (health.reason || '')
-      : degraded ? 'Tasa de éxito inferior al 80%' : 'Automatizaciones disponibles';
+      : degraded ? t('Tasa de éxito inferior al 80%') : t('Automatizaciones disponibles');
   const attempts = Math.max(0, Number(health.attempts) || 0);
   const successes = Math.max(0, Number(health.successes) || 0);
   const incidents = Math.max(0, Number(health.failures) || 0);
-  const latestExecution = health.latestExecution || { status: 'none', label: 'Sin datos', detail: '' };
-  const latestDetail = latestExecution.detail ? formatDate(latestExecution.detail) : 'Todavía no hay ejecuciones';
+  const latestExecution = health.latestExecution || { status: 'none', label: t('Sin datos'), detail: '' };
+  const latestDetail = latestExecution.detail ? formatDate(latestExecution.detail) : t('Todavía no hay ejecuciones');
 
-  fields.healthSummary.innerHTML = `
+  fields.healthSummary.innerHTML = html`
     <div class="health-cell health-state ${paused ? 'is-paused' : degraded ? 'is-degraded' : 'is-active'}">
       <span>Estado</span><strong>${escapeHtml(status)}</strong><small>${escapeHtml(pauseDetail)}</small>
-      ${paused ? '<button class="health-resume-button" type="button" data-action="resume-automations">Reactivar</button>' : ''}
+      ${paused ? html('<button class="health-resume-button" type="button" data-action="resume-automations">Reactivar</button>') : ''}
     </div>
     <div class="health-cell"><span>Éxito · 24 h</span><strong>${successes}/${attempts}</strong><small>${Math.max(0, Number(health.successRate) || 0)}%</small></div>
     <div class="health-cell"><span>Fallos · 24 h</span><strong>${incidents}</strong><small>Ejecuciones no completadas</small></div>
-    <div class="health-cell latest-execution is-${escapeHtml(latestExecution.status)}"><span>Última ejecución</span><strong>${escapeHtml(latestExecution.label)}</strong><small>${escapeHtml(latestDetail)}</small></div>
+    <div class="health-cell latest-execution is-${escapeHtml(latestExecution.status)}"><span>Última ejecución</span><strong>${escapeHtml(t(latestExecution.label))}</strong><small>${escapeHtml(latestDetail)}</small></div>
   `;
 }
 
@@ -3410,14 +3572,14 @@ function renderRuns() {
   for (const run of state.logs.items) {
     const item = document.createElement('article');
     item.className = `run run-${run.status}`;
-    item.innerHTML = `
+    item.innerHTML = html`
       <div class="run-header"><div>
         <strong>${taskLabel(run.taskId)} · ${labelStatus(run.status)}</strong>
         <span>${formatDate(run.finishedAt || run.createdAt)} · ${escapeHtml(run.source || '')}</span>
       </div>
       ${renderRunIndicators(run)}
       </div>
-      <p>${escapeHtml(run.message || '')}</p>
+      <p>${escapeHtml(t(run.message || ''))}</p>
       ${renderRunDetails(run)}
       ${renderScreenshots(run.screenshots || [])}
     `;
@@ -3425,9 +3587,9 @@ function renderRuns() {
   }
 
   if (!state.logs.items.length) {
-    fields.runs.innerHTML = '<p class="muted">Todavía no hay ejecuciones registradas.</p>';
+    fields.runs.innerHTML = html('<p class="muted">Todavía no hay ejecuciones registradas.</p>');
   }
-  fields.logsPage.textContent = `Página ${state.logs.page} de ${state.logs.totalPages}`;
+  fields.logsPage.textContent = t`Página ${state.logs.page} de ${state.logs.totalPages}`;
   fields.logsPrev.disabled = state.logs.page <= 1;
   fields.logsNext.disabled = state.logs.page >= state.logs.totalPages;
   fields.downloadVisibleLogs.disabled = !state.logs.items.length;
@@ -3435,37 +3597,37 @@ function renderRuns() {
 
 function renderRunIndicators(run) {
   const details = run.details || {};
-  const channel = details.execution?.label || 'Desconocido';
-  const executed = typeof details.actionExecuted === 'boolean' ? (details.actionExecuted ? 'Sí' : 'No') : details.checkin?.status === 'already_done' ? 'Ya realizada' : (details.publicationConfirmed || details.commented?.length || details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
-    ? 'Sí' : run.status === 'skipped' ? 'No' : 'No confirmado';
+  const channel = t(details.execution?.label || t('Desconocido'));
+  const executed = typeof details.actionExecuted === 'boolean' ? (details.actionExecuted ? t('Sí') : 'No') : details.checkin?.status === 'already_done' ? t('Ya realizada') : (details.publicationConfirmed || details.commented?.length || details.acted?.length || details.downloaded?.length || details.printId || details.orderNumber || details.printRecord?.completed || details.checkin?.status === 'completed_now')
+    ? t('Sí') : run.status === 'skipped' ? 'No' : t('No confirmado');
   const statuses = [details.rewardVerification?.status, ...(details.downloaded || []).map((item) => item.rewardStatus || item.rewardVerification?.status), ...(details.acted || []).map((item) => item.rewardVerification?.status)].filter(Boolean);
-  const reward = statuses.includes('credited') ? 'Sí' : statuses.includes('pending') ? 'Pendiente' : statuses.includes('not_credited') ? 'No' : 'No verificado';
+  const reward = statuses.includes('credited') ? t('Sí') : statuses.includes('pending') ? t('Pendiente') : statuses.includes('not_credited') ? 'No' : t('No verificado');
   const channelStyle = details.execution?.channel === 'api' ? 'is-positive'
     : details.execution?.channel === 'browser' || /playwright/i.test(channel) ? 'is-browser' : '';
-  const stateStyle = (value) => value === 'Sí' ? 'is-positive' : value === 'No' ? 'is-negative' : value === 'Pendiente' ? 'is-browser' : '';
-  return `<div class="run-indicators" aria-label="Indicadores de ejecución"><span class="${channelStyle}">Canal: ${escapeHtml(channel)}</span><span class="${stateStyle(executed)}">Ejecutada: ${executed}</span><span class="${stateStyle(reward)}">Puntos: ${reward}</span></div>`;
+  const stateStyle = (value) => value === t('Sí') ? 'is-positive' : value === 'No' ? 'is-negative' : value === t('Pendiente') ? 'is-browser' : '';
+  return html`<div class="run-indicators" aria-label="Indicadores de ejecución"><span class="${channelStyle}">Canal: ${escapeHtml(channel)}</span><span class="${stateStyle(executed)}">Ejecutada: ${executed}</span><span class="${stateStyle(reward)}">Puntos: ${reward}</span></div>`;
 }
 
 function downloadVisibleLogs() {
   if (!state.logs.items.length) return;
   const exportedAt = new Date();
   const lines = [
-    'CC Tools - Logs',
-    `Exportados: ${formatDate(exportedAt.toISOString())}`,
-    `Página: ${state.logs.page} de ${state.logs.totalPages}`,
+    t('CC Tools - Logs'),
+    t`Exportados: ${formatDate(exportedAt.toISOString())}`,
+    t`Página: ${state.logs.page} de ${state.logs.totalPages}`,
     ''
   ];
 
   for (const run of state.logs.items) {
     lines.push('='.repeat(72));
     lines.push(`${taskLabel(run.taskId)} · ${labelStatus(run.status)}`);
-    lines.push(`Fecha: ${formatDate(run.finishedAt || run.createdAt)} · Origen: ${run.source || '-'}`);
-    if (run.scheduledFor) lines.push(`Programada para: ${formatDate(run.scheduledFor)}`);
-    if (run.message) lines.push('', run.message);
+    lines.push(t`Fecha: ${formatDate(run.finishedAt || run.createdAt)} · Origen: ${run.source || '-'}`);
+    if (run.scheduledFor) lines.push(t`Programada para: ${formatDate(run.scheduledFor)}`);
+    if (run.message) lines.push('', t(run.message));
     if (run.details && Object.keys(run.details).length) {
-      lines.push('', 'Datos técnicos:', JSON.stringify(run.details, null, 2));
+      lines.push('', t('Datos técnicos:'), JSON.stringify(run.details, null, 2));
     }
-    if (run.screenshots?.length) lines.push('', `Capturas: ${run.screenshots.join(', ')}`);
+    if (run.screenshots?.length) lines.push('', t`Capturas: ${run.screenshots.join(', ')}`);
     lines.push('');
   }
 
@@ -3510,9 +3672,9 @@ async function runCommentsWithProgress() {
   if (!(await saveConfig({ includeComments: true }))) return;
   fields.commentsConfigModal.hidden = true;
   await runWithProgress({
-    title: 'Comentarios',
-    steps: ['Abriendo el diseño...', 'Publicando comentario', 'Resultado'],
-    activeMessage: 'Verificando su recompensa diaria...',
+    title: t('Comentarios'),
+    steps: [t('Abriendo el diseño...'), t('Publicando comentario'), t('Resultado')],
+    activeMessage: t('Verificando su recompensa diaria...'),
     endpoint: '/api/tasks/comments/run',
     after: async () => loadDesigns(1)
   });
@@ -3522,9 +3684,9 @@ async function runBoostsWithProgress() {
   if (!(await saveConfig({ includeModelBoosts: true }))) return;
   fields.boostsConfigModal.hidden = true;
   await runWithProgress({
-    title: 'Impulsar diseños',
-    steps: ['Consultando boletos...', 'Aplicando boost', 'Verificando recompensa y lotería'],
-    activeMessage: 'Buscando diseños...',
+    title: t('Impulsar diseños'),
+    steps: [t('Consultando boletos...'), t('Aplicando boost'), t('Verificando recompensa y lotería')],
+    activeMessage: t('Buscando diseños...'),
     endpoint: '/api/tasks/model-boosts/run',
     after: async () => loadDesigns(1)
   });
@@ -3543,12 +3705,12 @@ function requiredFinishPrintWindowMinutes(records = []) {
 function adjustFinishPrintWindow(records = []) {
   const requiredMinutes = requiredFinishPrintWindowMinutes(records);
   if (requiredMinutes > 24 * 60) {
-    toast(`La programación necesita ${requiredMinutes} minutos y no cabe en una ventana diaria. Reduce las impresiones, el intervalo o la duración de los archivos.`);
+    toast(t`La programación necesita ${requiredMinutes} minutos y no cabe en una ventana diaria. Reduce las impresiones, el intervalo o la duración de los archivos.`);
     return false;
   }
   if (finishPrintWindowDurationMinutes() >= requiredMinutes) return true;
   fields.finishPrintWindowEnd.value = addMinutesToClock(fields.finishPrintWindowStart.value, requiredMinutes);
-  toast(`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
+  toast(t`Necesitas al menos ${requiredMinutes} minutos de ventana. He ajustado la hora de fin.`);
   return true;
 }
 
@@ -3596,27 +3758,28 @@ function renderDesigns() {
   for (const design of state.designs.items) {
     const row = document.createElement('tr');
     row.classList.toggle('is-favorite-author', designBelongsToFavoriteAuthor(design));
-    row.innerHTML = `
+    row.innerHTML = html`
       <td>${formatShortDate(design.updatedAt || design.downloadedAt)}</td>
-      <td><a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">${escapeHtml(design.title || 'Diseño sin título')}</a></td>
+      <td><a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">${escapeHtml(design.title || t('Diseño sin título'))}</a></td>
       <td>${designAuthorCell(design)}</td>
       <td>${designCategoryCell(design)}</td>
       <td>${statusIcon('heart', design.likeCompleted, design.likeActionState, design.id, 'like')}</td>
       <td>${statusIcon('bookmark', design.collectionCompleted, design.collectionActionState, design.id, 'collection')}</td>
       <td>${commentStatusIcon(design.commentCompleted)}</td>
       <td>${boostStatusIcon(design.boostCount)}</td>
+      <td>${makeRatingStatusIcon(design)}</td>
     `;
     fields.designsTableBody.append(row);
   }
 
   if (!state.designs.items.length) {
     const message = state.designs.query || designFiltersAreActive()
-      ? 'No se encontraron diseños que coincidan con la búsqueda o los filtros.'
-      : 'Todavía no hay diseños descargados.';
-    fields.designsTableBody.innerHTML = `<tr><td colspan="8">${message}</td></tr>`;
+      ? t('No se encontraron diseños que coincidan con la búsqueda o los filtros.')
+      : t('Todavía no hay diseños descargados.');
+    fields.designsTableBody.innerHTML = html`<tr><td colspan="9">${message}</td></tr>`;
   }
 
-  fields.designsPage.textContent = `Página ${state.designs.page} de ${state.designs.totalPages}`;
+  fields.designsPage.textContent = t`Página ${state.designs.page} de ${state.designs.totalPages}`;
   $('#designs-prev').disabled = state.designs.page <= 1;
   $('#designs-next').disabled = state.designs.page >= state.designs.totalPages;
 }
@@ -3624,7 +3787,7 @@ function renderDesigns() {
 function designBelongsToFavoriteAuthor(design = {}) {
   const authorId = String(design.ownerUserId || design.favoriteProfileId || '').trim();
   if (!authorId) return false;
-  return (state.config?.crealityFavorites || [])
+  return effectiveFavoriteAuthors(state.config || {})
     .some((profile) => String(profile?.userId || '').trim() === authorId);
 }
 
@@ -3633,8 +3796,8 @@ function renderDesignFavoriteAuthorFilter(profiles = []) {
     || state.designs.filters?.favoriteAuthor
     || 'all';
   fields.designsFilterFavoriteAuthor.innerHTML = [
-    '<option value="all">Todos</option>',
-    ...profiles.map((profile) => `<option value="${escapeHtml(profile.userId)}">${escapeHtml(profile.name || `Perfil ${profile.userId}`)}</option>`)
+    html('<option value="all">Todos</option>'),
+    ...profiles.map((profile) => html`<option value="${escapeHtml(profile.userId)}">${escapeHtml(profile.name || t`Perfil ${profile.userId}`)}</option>`)
   ].join('');
   fields.designsFilterFavoriteAuthor.value = profiles.some((profile) => profile.userId === selected) ? selected : 'all';
 }
@@ -3676,7 +3839,7 @@ async function saveWizardTelegram({ requireCredentials = false } = {}) {
   }
 
   if ((!token && !hasSavedToken) || !chatId) {
-    toast('Introduce el Bot token y el Chat ID para configurar Telegram.');
+    toast(t('Introduce el Bot token y el Chat ID para configurar Telegram.'));
     return false;
   }
 
@@ -3708,14 +3871,13 @@ function showWizardStep(step) {
   for (const panel of $$('.wizard-step')) {
     panel.classList.toggle('is-visible', Number(panel.dataset.wizardStep) === step);
   }
-  $('#wizard-next').textContent = step === 3 ? 'Finalizar' : 'Siguiente paso';
+  $('#wizard-next').textContent = step === 3 ? t('Finalizar') : t('Siguiente paso');
   if (step === 3) {
     launchWizardConfetti();
   }
 }
 
-function launchWizardConfetti() {
-  const container = $('#wizard-confetti');
+function launchWizardConfetti(container = $('#wizard-confetti')) {
   if (!container || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
   container.replaceChildren();
@@ -3757,7 +3919,7 @@ function setProgress(step, status) {
 
 function renderScreenshots(screenshots) {
   if (!screenshots.length) return '';
-  return `<div class="screenshots">${screenshots.map((src) => `<a href="${src}" target="_blank" rel="noreferrer">Captura</a>`).join('')}</div>`;
+  return html`<div class="screenshots">${screenshots.map((src) => html`<a href="${src}" target="_blank" rel="noreferrer">Captura</a>`).join('')}</div>`;
 }
 
 function renderRunDetails(run) {
@@ -3774,60 +3936,60 @@ function renderRunDetails(run) {
 
   if (run.details?.execution?.label) {
     const fallback = run.details.execution.fallbackUsed ? ' · respaldo activado' : '';
-    items.push(`<li><strong>Canal de ejecución</strong>: ${escapeHtml(run.details.execution.label)}${fallback}</li>`);
-    if (run.details.execution.fallbackReason) items.push(`<li><strong>Motivo del respaldo</strong>: ${escapeHtml(run.details.execution.fallbackReason)}</li>`);
+    items.push(html`<li><strong>Canal de ejecución</strong>: ${escapeHtml(t(run.details.execution.label))}${t(fallback)}</li>`);
+    if (run.details.execution.fallbackReason) items.push(html`<li><strong>Motivo del respaldo</strong>: ${escapeHtml(run.details.execution.fallbackReason)}</li>`);
   }
 
   if (run.details?.printResolution?.message) {
-    items.push(`<li><strong>Resultado final de la impresión</strong>: ${escapeHtml(run.details.printResolution.message)}</li>`);
+    items.push(html`<li><strong>Resultado final de la impresión</strong>: ${escapeHtml(t(run.details.printResolution.message))}</li>`);
   }
 
   for (const failure of failures) {
-    const title = escapeHtml(failure.title || 'Diseño desconocido');
-    const error = escapeHtml(failure.error || 'Error desconocido');
-    const linkLabel = run.taskId === 'favoriteProfiles' ? 'Abrir perfil' : 'Abrir modelo';
-    const url = failure.url ? ` · <a href="${escapeHtml(failure.url)}" target="_blank" rel="noreferrer">${linkLabel}</a>` : '';
-    items.push(`<li><strong>${title}</strong>: ${error}${url}</li>`);
+    const title = escapeHtml(failure.title || t('Diseño desconocido'));
+    const error = escapeHtml(t(failure.error || t('Error desconocido')));
+    const linkLabel = run.taskId === 'favoriteProfiles' ? t('Abrir perfil') : t('Abrir modelo');
+    const url = failure.url ? html` · <a href="${escapeHtml(failure.url)}" target="_blank" rel="noreferrer">${linkLabel}</a>` : '';
+    items.push(html`<li><strong>${title}</strong>: ${error}${url}</li>`);
   }
 
   for (const design of downloaded) {
-    const title = escapeHtml(design.title || 'Diseño sin título');
-    const url = design.url ? ` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
+    const title = escapeHtml(design.title || t('Diseño sin título'));
+    const url = design.url ? html` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
     const meta = [];
-    if (design.downloadMethod === '3mf-direct') meta.push('3MF directo');
-    if (design.rewardStatus === 'unverified') meta.push('puntos no verificados');
-    const suffix = meta.length ? ` <span class="muted">(${meta.map(escapeHtml).join(' · ')})</span>` : '';
-    items.push(`<li><strong>${title}</strong>: descarga realizada${suffix}${url}</li>`);
+    if (design.downloadMethod === '3mf-direct') meta.push(t('3MF directo'));
+    if (design.rewardStatus === 'unverified') meta.push(t('puntos no verificados'));
+    const suffix = meta.length ? html` <span class="muted">(${meta.map(escapeHtml).join(' · ')})</span>` : '';
+    items.push(html`<li><strong>${title}</strong>: descarga realizada${suffix}${url}</li>`);
   }
 
   for (const design of acted) {
-    const title = escapeHtml(design.title || 'Diseño sin título');
-    const url = design.url ? ` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
+    const title = escapeHtml(design.title || t('Diseño sin título'));
+    const url = design.url ? html` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
     const reward = actionRewardText(design.rewardVerification);
-    const rewardSuffix = reward ? ` <span class="muted">(${escapeHtml(reward)})</span>` : '';
-    items.push(`<li><strong>${title}</strong>: ${actionDoneText(run.taskId)}${rewardSuffix}${url}</li>`);
+    const rewardSuffix = reward ? html` <span class="muted">(${escapeHtml(reward)})</span>` : '';
+    items.push(html`<li><strong>${title}</strong>: ${actionDoneText(run.taskId)}${rewardSuffix}${url}</li>`);
   }
 
   for (const design of alreadyApplied) {
-    const title = escapeHtml(design.title || 'Diseño sin título');
-    const url = design.url ? ` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
-    const action = design.previousAction === 'download' || run.taskId === 'modelDownloads' ? 'ya estaba descargado' : design.previousAction === 'comment' || run.taskId === 'comments' ? 'ya tenía un comentario del usuario' : 'ya tenía el me gusta aplicado';
-    items.push(`<li><strong>${title}</strong>: ${action}; se registró y se omitió${url}</li>`);
+    const title = escapeHtml(design.title || t('Diseño sin título'));
+    const url = design.url ? html` · <a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">Abrir modelo</a>` : '';
+    const action = design.previousAction === 'download' || run.taskId === 'modelDownloads' ? t('ya estaba descargado') : design.previousAction === 'comment' || run.taskId === 'comments' ? t('ya tenía un comentario del usuario') : t('ya tenía el me gusta aplicado');
+    items.push(html`<li><strong>${title}</strong>: ${action}; se registró y se omitió${url}</li>`);
   }
 
   if (run.taskId === 'modelBoosts' && run.details?.raffle) {
     const prizes = Array.isArray(run.details.raffle.prizes) ? run.details.raffle.prizes.filter(Boolean) : [];
-    const result = prizes.length ? prizes.join(', ') : run.details.raffle.status === 'no_tickets' ? 'Sin boletos disponibles' : 'Procesada';
-    items.push(`<li><strong>Lotería</strong>: ${escapeHtml(result)}</li>`);
+    const result = prizes.length ? prizes.join(', ') : run.details.raffle.status === 'no_tickets' ? t('Sin boletos disponibles') : t('Procesada');
+    items.push(html`<li><strong>Lotería</strong>: ${escapeHtml(result)}</li>`);
   }
 
-  const resultDetails = items.length ? `<ul class="run-details">${items.join('')}</ul>` : '';
+  const resultDetails = items.length ? html`<ul class="run-details">${items.join('')}</ul>` : '';
   return `${resultDetails}${renderDiagnostics(diagnostics)}`;
 }
 
 function renderDiagnostics(diagnostics) {
   if (!diagnostics.length) return '';
-  return `<div class="diagnostic-list">${diagnostics.map((diagnostic) => {
+  return html`<div class="diagnostic-list">${diagnostics.map((diagnostic) => {
     const responses = Array.isArray(diagnostic.responses) ? diagnostic.responses : [];
     const responseSummary = responses.length
       ? responses.map((response) => {
@@ -3837,27 +3999,27 @@ function renderDiagnostics(diagnostics) {
         const timing = [response.startedAt, Number.isFinite(response.durationMs) ? `${response.durationMs} ms` : '']
           .filter(Boolean)
           .join(' · ');
-        const requestBody = response.requestBody ? `\n  Envío: ${response.requestBody}` : '';
-        const body = response.body ? `\n  Respuesta: ${response.body}` : '';
+        const requestBody = response.requestBody ? t`\n  Envío: ${response.requestBody}` : '';
+        const body = response.body ? t`\n  Respuesta: ${response.body}` : '';
         return `${response.method || 'GET'} ${response.status} ${response.resourceType || 'request'} · ${response.url || ''}${timing ? `\n  ${timing}` : ''}${headers ? `\n  ${headers}` : ''}${requestBody}${body}`;
       }).join('\n')
       : '';
     const failedRequests = Array.isArray(diagnostic.failedRequests) ? diagnostic.failedRequests : [];
     const failedSummary = failedRequests.map((request) => {
-      const requestBody = request.requestBody ? `\n  Envío: ${request.requestBody}` : '';
-      return `${request.method || 'GET'} FALLÓ ${request.resourceType || 'request'} · ${request.url || ''}\n  ${request.error || 'Error de red'}${requestBody}`;
+      const requestBody = request.requestBody ? t`\n  Envío: ${request.requestBody}` : '';
+      return t`${request.method || 'GET'} FALLÓ ${request.resourceType || 'request'} · ${request.url || ''}\n  ${request.error || t('Error de red')}${requestBody}`;
     }).join('\n');
     const progress = diagnostic.before?.found || diagnostic.after?.found
-      ? `Incentivo: ${diagnostic.before?.found ? `${diagnostic.before.done}/${diagnostic.before.valid}` : 'no disponible'} → ${diagnostic.after?.found ? `${diagnostic.after.done}/${diagnostic.after.valid}` : 'no disponible'}`
+      ? t`Incentivo: ${diagnostic.before?.found ? `${diagnostic.before.done}/${diagnostic.before.valid}` : t('no disponible')} → ${diagnostic.after?.found ? `${diagnostic.after.done}/${diagnostic.after.valid}` : t('no disponible')}`
       : '';
     const network = diagnostic.network
-      ? `Red: ${diagnostic.network.code || 'SIN_CLASIFICAR'} · ${diagnostic.network.message || ''}\nCooldown confirmado: ${diagnostic.network.cooldownConfirmed ? 'sí' : 'no'}${diagnostic.network.retryAfter ? `\nRetry-After: ${diagnostic.network.retryAfter}` : ''}`
+      ? t`Red: ${diagnostic.network.code || 'SIN_CLASIFICAR'} · ${diagnostic.network.message || ''}\nCooldown confirmado: ${diagnostic.network.cooldownConfirmed ? t('sí') : 'no'}${diagnostic.network.retryAfter ? `\nRetry-After: ${diagnostic.network.retryAfter}` : ''}`
       : '';
     const actionEvidence = diagnostic.actionEvidence
-      ? `Estado de la acción: ${JSON.stringify(diagnostic.actionEvidence)}`
+      ? t`Estado de la acción: ${JSON.stringify(diagnostic.actionEvidence)}`
       : '';
     const taskCompletion = diagnostic.taskCompletion
-      ? `Confirmación de tarea: ${JSON.stringify(diagnostic.taskCompletion)}`
+      ? t`Confirmación de tarea: ${JSON.stringify(diagnostic.taskCompletion)}`
       : '';
     const technical = [
       formatTechnicalDetails(diagnostic.technical),
@@ -3868,18 +4030,18 @@ function renderDiagnostics(diagnostics) {
       actionEvidence,
       taskCompletion,
       diagnostic.retryAfter ? `Retry-After: ${diagnostic.retryAfter}` : '',
-      diagnostic.recovery ? `Recuperación: ${JSON.stringify(diagnostic.recovery)}` : ''
+      diagnostic.recovery ? t`Recuperación: ${JSON.stringify(diagnostic.recovery)}` : ''
     ].filter(Boolean).join('\n');
-    return `
+    return html`
       <section class="diagnostic-entry">
-        <div><strong>Diagnóstico:</strong> ${escapeHtml(diagnostic.message || 'Error no identificado')}</div>
+        <div><strong>Diagnóstico:</strong> ${escapeHtml(t(diagnostic.message || t('Error no identificado')))}</div>
         <div class="diagnostic-meta">
           <code>${escapeHtml(diagnostic.code || 'UNKNOWN')}</code>
           <span>${escapeHtml(diagnostic.category || 'technical')}</span>
-          ${diagnostic.systemic ? '<span>incidencia general</span>' : ''}
+          ${diagnostic.systemic ? html('<span>incidencia general</span>') : ''}
         </div>
-        ${diagnostic.url ? `<a href="${escapeHtml(diagnostic.url)}" target="_blank" rel="noreferrer">Abrir página detectada</a>` : ''}
-        ${technical ? `<details><summary>Datos técnicos</summary><pre>${escapeHtml(technical)}</pre></details>` : ''}
+        ${diagnostic.url ? html`<a href="${escapeHtml(diagnostic.url)}" target="_blank" rel="noreferrer">Abrir página detectada</a>` : ''}
+        ${technical ? html`<details><summary>Datos técnicos</summary><pre>${escapeHtml(technical)}</pre></details>` : ''}
       </section>
     `;
   }).join('')}</div>`;
@@ -3907,7 +4069,9 @@ async function api(url, options = {}) {
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined
   });
-  const body = await response.json().catch(() => ({ ok: false, error: 'Respuesta no válida.' }));
+  const body = await response.json().catch(() => ({ ok: false, error: t('Respuesta no válida.') }));
+  if (typeof body.message === 'string') body.message = t(body.message);
+  if (typeof body.result?.message === 'string') body.result.message = t(body.result.message);
   return body;
 }
 
@@ -3933,8 +4097,8 @@ async function apiWhenBrowserAvailable(url, options, button) {
       button.classList.remove('is-browser-waiting');
       return result;
     }
-    if (text) text.textContent = 'Esperando...';
-    button.title = 'Esperando a que termine la operación en curso';
+    if (text) text.textContent = t('Esperando...');
+    button.title = t('Esperando a que termine la operación en curso');
     button.classList.add('is-browser-waiting');
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
@@ -3944,7 +4108,7 @@ async function apiWhenBrowserAvailable(url, options, button) {
 
 function toast(message) {
   const node = $('#toast');
-  node.textContent = message;
+  node.textContent = t(message);
   node.hidden = false;
   clearTimeout(node.timer);
   node.timer = setTimeout(() => { node.hidden = true; }, 3500);
@@ -3952,67 +4116,67 @@ function toast(message) {
 
 function errorMessage(error, payload = {}) {
   if (error === 'INVALID_TIMEZONE') {
-    return 'La zona horaria no es válida. Usa un identificador como Europe/Madrid.';
+    return t('La zona horaria no es válida. Usa un identificador como Europe/Madrid.');
   }
   if (error === 'WINDOW_TOO_SHORT') {
-    return `Necesitas al menos ${payload.requiredMinutes || 0} minutos de ventana.`;
+    return t`Necesitas al menos ${payload.requiredMinutes || 0} minutos de ventana.`;
   }
   if (error === 'WINDOW_START_EQUALS_END') {
-    return 'La hora de inicio y la hora de fin deben ser diferentes para programar el check-in.';
+    return t('La hora de inicio y la hora de fin deben ser diferentes para programar el check-in.');
   }
   return ({
-    FAVORITE_PROFILE_URL_INVALID: 'Introduce una URL válida de un perfil de Creality Cloud.',
-    FAVORITE_PROFILE_IS_OWN: 'No puedes añadir tu propio perfil a favoritos.',
-    FAVORITE_PROFILE_DUPLICATE: 'Este perfil ya está en favoritos.',
-    FAVORITE_PROFILE_EMPTY: 'Este perfil no tiene diseños publicados y no puede añadirse como favorito.',
-    SHOP_ORDER_NOT_ARCHIVABLE: 'Este pedido no se puede archivar todavía.',
-    SHOP_ORDER_NOT_DISMISSIBLE: 'Este pedido no se puede eliminar del seguimiento.',
-    FAVORITE_PROFILE_NOT_FOUND: 'No se pudo encontrar ese perfil en Creality Cloud.',
-    FAVORITE_PROFILE_DEFAULT: 'El perfil predeterminado no se puede eliminar.',
-    FAVORITE_PROFILE_UNAVAILABLE: 'No se pudieron obtener los datos del perfil.',
-    FINISH_PRINT_PRINTER_DUPLICATE: 'Cada impresora solo puede aparecer en un bloque.',
-    FINISH_PRINT_PRINTER_REQUIRED: 'Selecciona una impresora en cada bloque.',
-    FINISH_PRINT_PROFILE_PENDING: 'No puedes eliminar la impresora que tiene una impresión pendiente de verificar.',
-    BROWSER_BUSY: 'Hay otra operación utilizando el navegador. Inténtalo de nuevo cuando termine.'
-  })[error] || error || 'No se pudo completar la acción.';
+    FAVORITE_PROFILE_URL_INVALID: t('Introduce una URL válida de un perfil de Creality Cloud.'),
+    FAVORITE_PROFILE_IS_OWN: t('No puedes añadir tu propio perfil a favoritos.'),
+    FAVORITE_PROFILE_DUPLICATE: t('Este perfil ya está en favoritos.'),
+    FAVORITE_PROFILE_EMPTY: t('Este perfil no tiene diseños publicados y no puede añadirse como favorito.'),
+    SHOP_ORDER_NOT_ARCHIVABLE: t('Este pedido no se puede archivar todavía.'),
+    SHOP_ORDER_NOT_DISMISSIBLE: t('Este pedido no se puede eliminar del seguimiento.'),
+    FAVORITE_PROFILE_NOT_FOUND: t('No se pudo encontrar ese perfil en Creality Cloud.'),
+    FAVORITE_PROFILE_DEFAULT: t('El perfil predeterminado no se puede eliminar.'),
+    FAVORITE_PROFILE_UNAVAILABLE: t('No se pudieron obtener los datos del perfil.'),
+    FINISH_PRINT_PRINTER_DUPLICATE: t('Cada impresora solo puede aparecer en un bloque.'),
+    FINISH_PRINT_PRINTER_REQUIRED: t('Selecciona una impresora en cada bloque.'),
+    FINISH_PRINT_PROFILE_PENDING: t('No puedes eliminar la impresora que tiene una impresión pendiente de verificar.'),
+    BROWSER_BUSY: t('Hay otra operación utilizando el navegador. Inténtalo de nuevo cuando termine.')
+  })[error] || error || t('No se pudo completar la acción.');
 }
 
 function labelStatus(status) {
   return ({
-    never: 'Sin ejecutar',
-    success: 'Correcto',
-    cancelled: 'Cancelada manualmente',
-    failed: 'Fallido',
+    never: t('Sin ejecutar'),
+    success: t('Correcto'),
+    cancelled: t('Cancelada manualmente'),
+    failed: t('Fallido'),
     error: 'Error',
-    skipped: 'Sin trabajo pendiente',
-    started: 'Iniciado',
-    diagnostic: 'Diagnóstico'
+    skipped: t('Sin trabajo pendiente'),
+    started: t('Iniciado'),
+    diagnostic: t('Diagnóstico')
   })[status] || status || '-';
 }
 
 function taskLabel(taskId) {
   return ({
-    creality: 'Check-in diario',
-    finishPrint: 'Enviar una impresión',
-    finishPrintStatus: 'Estado de impresoras',
-    modelDownloads: 'Descarga de diseños',
-    comments: 'Comentarios',
-    modelBoosts: 'Impulsar diseños',
-    modelLikes: 'Dar me gusta',
+    creality: t('Check-in diario'),
+    finishPrint: t('Enviar una impresión'),
+    finishPrintStatus: t('Estado de impresoras'),
+    modelDownloads: t('Descarga de diseños'),
+    comments: t('Comentarios'),
+    modelBoosts: t('Impulsar diseños'),
+    modelLikes: t('Dar me gusta'),
     madeToShine: 'Made to Shine',
-    modelCollections: 'Añadir a la colección',
-    favoriteProfiles: 'Perfiles favoritos',
-    shopRedemption: 'Canje de objetivo'
+    modelCollections: t('Añadir a la colección'),
+    favoriteProfiles: t('Perfiles favoritos'),
+    shopRedemption: t('Canje de objetivo')
   })[taskId] || taskId || '-';
 }
 
 function actionDoneText(taskId) {
   return ({
-    modelLikes: 'me gusta completado',
-    modelCollections: 'añadido a la colección',
-    comments: 'comentario publicado',
-    modelBoosts: 'boost aplicado'
-  })[taskId] || 'acción completada';
+    modelLikes: t('me gusta completado'),
+    modelCollections: t('añadido a la colección'),
+    comments: t('comentario publicado'),
+    modelBoosts: t('boost aplicado')
+  })[taskId] || t('acción completada');
 }
 
 function statusIcon(type, completed, actionState = 'pending', designId = '', action = '') {
@@ -4023,29 +4187,29 @@ function statusIcon(type, completed, actionState = 'pending', designId = '', act
   const warning = ['applied_uncredited', 'ambiguous'].includes(actionState);
   const className = completed ? 'is-done' : warning ? 'is-warning' : '';
   const title = actionState === 'manual_completed'
-    ? 'Marcado manualmente como completado. Pulsa para dejarlo pendiente'
+    ? t('Marcado manualmente como completado. Pulsa para dejarlo pendiente')
     : actionState === 'already_applied'
-    ? 'Ya completado fuera de CC Tools'
+    ? t('Ya completado fuera de CC Tools')
     : completed
-    ? 'Completado con recompensa. Pulsa para dejarlo pendiente'
-    : warning ? 'Acción enviada sin recompensa; pulsa para cambiar el estado' : 'Pendiente. Pulsa para marcar como completado';
-  return `<button class="design-status ${className}" type="button" data-design-id="${escapeHtml(designId)}" data-design-action="${action}" aria-pressed="${completed}" title="${title}" aria-label="${title}"><svg viewBox="0 0 ${type === 'bookmark' ? '384 512' : '512 512'}" aria-hidden="true"><path d="${paths[type]}"></path></svg></button>`;
+    ? t('Completado con recompensa. Pulsa para dejarlo pendiente')
+    : warning ? t('Acción enviada sin recompensa; pulsa para cambiar el estado') : t('Pendiente. Pulsa para marcar como completado');
+  return html`<button class="design-status ${className}" type="button" data-design-id="${escapeHtml(designId)}" data-design-action="${action}" aria-pressed="${completed}" title="${title}" aria-label="${title}"><svg viewBox="0 0 ${type === 'bookmark' ? '384 512' : '512 512'}" aria-hidden="true"><path d="${paths[type]}"></path></svg></button>`;
 }
 
 function designAuthorCell(design = {}) {
   const author = String(design.author || '').trim();
-  if (!author) return '<span class="design-author-missing">Desconocido</span>';
+  if (!author) return html('<span class="design-author-missing">Desconocido</span>');
   const authorUrl = safeCrealityProfileUrl(design.authorUrl);
   return authorUrl
-    ? `<a href="${escapeHtml(authorUrl)}" target="_blank" rel="noreferrer">${escapeHtml(author)}</a>`
+    ? html`<a href="${escapeHtml(authorUrl)}" target="_blank" rel="noreferrer">${escapeHtml(author)}</a>`
     : escapeHtml(author);
 }
 
 function designCategoryCell(design = {}) {
   const category = String(design.category || '').trim();
   return category
-    ? `<span class="design-category" title="${escapeHtml(category)}">${escapeHtml(category)}</span>`
-    : '<span class="design-category-missing">-</span>';
+    ? html`<span class="design-category" title="${escapeHtml(category)}">${escapeHtml(category)}</span>`
+    : html('<span class="design-category-missing">-</span>');
 }
 
 function safeCrealityProfileUrl(value) {
@@ -4060,20 +4224,28 @@ function safeCrealityProfileUrl(value) {
   }
 }
 
+function makeRatingStatusIcon(design) {
+  const completed = design.makeCompleted === true;
+  const score = Number(design.makeScore);
+  const label = completed ? (Number.isInteger(score) && score >= 1 && score <= 5 ? `${score}/5` : t('Sí')) : '—';
+  const title = completed ? t`Valoración Make confirmada: ${label}. La acreditación de puntos se comprueba por separado.` : t('Sin valoración Make confirmada');
+  return html`<span class="design-make-rating ${completed ? 'is-done' : ''}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z"/></svg>${label}</span>`;
+}
+
 function commentStatusIcon(completed) {
-  const title = completed ? 'El diseño ha recibido un comentario' : 'El diseño no ha recibido ningún comentario';
-  return `<span class="design-status is-static ${completed ? 'is-done' : ''}" title="${title}" aria-label="${title}"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M512 240c0 114.9-114.6 208-256 208c-37.1 0-72.3-6.4-104.1-17.9L34.8 510.7c-5.8 4-13.6 4.5-19.8 1.2S5.5 501.5 7.3 494.7l32.7-121.4C14.8 337.8 0 296.1 0 251.3V240C0 125.1 114.6 32 256 32s256 93.1 256 208z"></path></svg></span>`;
+  const title = completed ? t('El diseño ha recibido un comentario') : t('El diseño no ha recibido ningún comentario');
+  return html`<span class="design-status is-static ${completed ? 'is-done' : ''}" title="${title}" aria-label="${title}"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M512 240c0 114.9-114.6 208-256 208c-37.1 0-72.3-6.4-104.1-17.9L34.8 510.7c-5.8 4-13.6 4.5-19.8 1.2S5.5 501.5 7.3 494.7l32.7-121.4C14.8 337.8 0 296.1 0 251.3V240C0 125.1 114.6 32 256 32s256 93.1 256 208z"></path></svg></span>`;
 }
 
 function boostStatusIcon(count) {
   const total = Math.max(0, Number(count) || 0);
-  const title = total ? `Este diseño ha recibido ${total} boost${total === 1 ? '' : 's'}` : 'Este diseño todavía no ha recibido ningún boost';
-  return `<span class="design-status boost-status-icon is-static ${total ? 'is-done' : ''}" title="${title}" aria-label="${title}"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M256 32C174 78 128 166 128 272v72l-56 56 40 40 64-40v56l48-32 32 56 32-56 48 32v-56l64 40 40-40-56-56v-72C384 166 338 78 256 32Zm0 112a48 48 0 1 1 0 96 48 48 0 0 1 0-96Z"></path></svg></span>`;
+  const title = total ? t`Este diseño ha recibido ${total} boost${total === 1 ? '' : 's'}` : t('Este diseño todavía no ha recibido ningún boost');
+  return html`<span class="design-status boost-status-icon is-static ${total ? 'is-done' : ''}" title="${title}" aria-label="${title}"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M256 32C174 78 128 166 128 272v72l-56 56 40 40 64-40v56l48-32 32 56 32-56 48 32v-56l64 40 40-40-56-56v-72C384 166 338 78 256 32Zm0 112a48 48 0 1 1 0 96 48 48 0 0 1 0-96Z"></path></svg></span>`;
 }
 
 function formatDate(value) {
   if (!value) return '-';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getLocale(), {
     dateStyle: 'short',
     timeStyle: 'short'
   }).format(new Date(value));
@@ -4081,14 +4253,14 @@ function formatDate(value) {
 
 function formatDateOnly(value) {
   if (!value) return '-';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getLocale(), {
     dateStyle: 'short'
   }).format(new Date(value));
 }
 
 function formatShortDate(value) {
   if (!value) return '-';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getLocale(), {
     day: '2-digit',
     month: '2-digit',
     year: '2-digit',
@@ -4099,12 +4271,12 @@ function formatShortDate(value) {
 
 function actionRewardText(verification = {}) {
   const label = ({
-    credited: 'punto acreditado',
-    not_credited: 'punto no acreditado',
-    already_completed: 'recompensa diaria ya completada',
-    unverified: 'recompensa no verificada',
-    lottery_completed: 'lotería ejecutada',
-    lottery_unverified: 'lotería no confirmada'
+    credited: t('punto acreditado'),
+    not_credited: t('punto no acreditado'),
+    already_completed: t('recompensa diaria ya completada'),
+    unverified: t('recompensa no verificada'),
+    lottery_completed: t('lotería ejecutada'),
+    lottery_unverified: t('lotería no confirmada')
   })[verification.status] || '';
   const before = verification.before;
   const after = verification.after;
@@ -4115,8 +4287,8 @@ function actionRewardText(verification = {}) {
 }
 
 function formatTime(value) {
-  if (!value) return 'Sin programar';
-  return new Intl.DateTimeFormat('es-ES', {
+  if (!value) return t('Sin programar');
+  return new Intl.DateTimeFormat(getLocale(), {
     hour: '2-digit',
     minute: '2-digit'
   }).format(new Date(value));
@@ -4124,12 +4296,12 @@ function formatTime(value) {
 
 function scheduleStatusText(status) {
   return ({
-    done: 'Ejecutada',
-    failed: 'Fallida',
-    pending: 'Programada',
-    waiting: 'Pendiente',
-    disabled: 'Desactivada'
-  })[status] || 'Programada';
+    done: t('Ejecutada'),
+    failed: t('Fallida'),
+    pending: t('Programada'),
+    waiting: t('Pendiente'),
+    disabled: t('Desactivada')
+  })[status] || t('Programada');
 }
 
 function pause(milliseconds) {

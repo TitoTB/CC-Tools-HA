@@ -1,10 +1,11 @@
 import { verifyVirtualPrint } from './finishPrintExecution.js';
+import { rateFinishedFlowPrint } from './flowSlicerApi.js';
 import { printCompletionDiagnostic } from './printLifecycle.js';
 import { settleConfirmedPrintIntent } from './apiPrintIntents.js';
 import { buildPrintShuffleBag } from './finishPrintSelection.js';
 import { mergePointsState } from './pointsCounter.js';
-import { refreshPointsFromApi } from './pointsSync.js';
-import { appendRun, readConfig, readRuns, writeConfig } from './storage.js';
+import { refreshPointsFromApi, deferredPointsSync } from './pointsSync.js';
+import { appendRun, readConfig, readRuns, writeConfig, recordDesignMakeRating } from './storage.js';
 import { sendTelegram } from './telegram.js';
 import { finishPrintProfileForPending, normalizeFinishPrintProfiles } from './finishPrintProfiles.js';
 import { pauseForExpiredSession } from './sessionHealth.js';
@@ -13,23 +14,28 @@ import { ensureTaskApiSession } from './taskSession.js';
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const RETRY_INTERVAL_MS = 5 * 60 * 1000;
+// Poll local deadlines frequently: a check taking a few seconds must not
+// postpone the next five-minute deadline by another whole five-minute tick.
+const MONITOR_POLL_MS = 30 * 1000;
 export const MAX_REWARD_VERIFICATION_ATTEMPTS = 3;
 
 let timer = null;
 let checking = false;
+let nextIdleMaintenanceAt = 0;
 
 export function startFinishPrintMonitor() {
   if (timer) clearInterval(timer);
-  timer = setInterval(() => {
-    checkPendingFinishPrint().catch((error) => console.error('[finish-print-monitor]', error.message));
-  }, CHECK_INTERVAL_MS);
+  nextIdleMaintenanceAt = 0;
+  const tick = () => checkPendingFinishPrint().catch((error) => console.error('[finish-print-monitor]', error.message));
+  timer = setInterval(tick, MONITOR_POLL_MS);
   timer.unref?.();
-  checkPendingFinishPrint().catch((error) => console.error('[finish-print-monitor]', error.message));
+  return tick();
 }
 
 export function stopFinishPrintMonitor() {
   if (timer) clearInterval(timer);
   timer = null;
+  deferredPointsSync.cancel();
 }
 
 export async function recoverStalePendingFinishPrint(now = new Date()) {
@@ -52,6 +58,12 @@ export async function recoverStalePendingFinishPrint(now = new Date()) {
 
 export async function checkPendingFinishPrint() {
   if (checking) return { status: 'busy' };
+  checking = true;
+  try { return await checkPendingFinishPrintUnlocked(); }
+  finally { checking = false; }
+}
+
+async function checkPendingFinishPrintUnlocked() {
   const config = await readConfig();
   if (config.automationHealth?.state === 'paused') {
     return {
@@ -61,22 +73,25 @@ export async function checkPendingFinishPrint() {
   }
   const pending = config.tasks.finishPrint.pendingVerification;
   if (!pending?.printId) {
+    if (Date.now() < nextIdleMaintenanceAt) return { status: 'idle', learned: 0 };
     const runs = await readRuns();
     let learned = 0;
     const profiles = normalizeFinishPrintProfiles(config.tasks.finishPrint);
     for (const profile of profiles) learned += learnPrintDurationsFromRuns(profile, runs);
     config.tasks.finishPrint.printerProfiles = profiles;
     if (learned) await writeConfig(config);
+    nextIdleMaintenanceAt = Date.now() + CHECK_INTERVAL_MS;
+    await refreshPointsFromApi({ reason: 'finishPrint:idle' });
     return { status: 'idle', learned };
   }
   if (pending.nextCheckAt && new Date(pending.nextCheckAt).getTime() > Date.now()) {
     return { status: 'waiting' };
   }
 
-  checking = true;
   let refreshPoints = false;
   try {
     await ensureTaskApiSession(config);
+    const flowRating = pending.flowSlicer ? await rateFinishedFlowPrint(pending).catch(() => ({ status: 'unavailable' })) : null;
     const result = await verifyVirtualPrint({
       printId: pending.printId,
       gcodeId: pending.file?.id,
@@ -89,6 +104,14 @@ export async function checkPendingFinishPrint() {
     const freshConfig = await readConfig();
     const current = freshConfig.tasks.finishPrint.pendingVerification;
     if (current?.printId !== pending.printId) return { status: 'replaced' };
+    if (flowRating) {
+      await recordDesignMakeRating({ ...current, flowRating });
+      if (['published', 'already-rated'].includes(flowRating.status)
+        && !['published', 'already-rated'].includes(current.flowRating?.status)) {
+        deferredPointsSync.schedule('make:rating');
+      }
+      current.flowRating = flowRating;
+    }
 
     if (result.status === 'printing') {
       current.lastCheckedAt = new Date().toISOString();
@@ -151,6 +174,9 @@ export async function checkPendingFinishPrint() {
     freshConfig.tasks.finishPrint.lastMessage = credited
       ? `Impresión verificada: ${file.name || 'G-code'} acreditó la recompensa.`
       : `Impresión no acreditada: ${file.name || 'G-code'} se retiró de la selección automática.`;
+    if (current.flowRating?.status === 'published') freshConfig.tasks.finishPrint.lastMessage += ` Valoración publicada: ${current.flowRating.score}/5.`;
+    if (current.flowRating?.status === 'already-rated') freshConfig.tasks.finishPrint.lastMessage += ' El perfil ya tenía una valoración; no se publicó otra.';
+    if (current.flowRating?.status === 'unconfirmed') freshConfig.tasks.finishPrint.lastMessage += ' Valoración no confirmada; no se repetirá automáticamente.';
     const points = result.rewardVerification?.after?.pointsSummary;
     if (points) freshConfig.points = mergePointsState(freshConfig.points, points);
     await writeConfig(freshConfig);
@@ -167,6 +193,7 @@ export async function checkPendingFinishPrint() {
         printerName: current.printerName || '',
         printId: current.printId,
         printPhase: 'result',
+        ...(current.flowSlicer ? { flowSlicer: current.flowSlicer, flowRating: current.flowRating } : {}),
         printRecord: result.printRecord,
         incident: printCompletionDiagnostic(result.printRecord),
         rewardVerification: result.rewardVerification,
@@ -273,11 +300,7 @@ export async function checkPendingFinishPrint() {
     }
     return { status: 'retry', error: error.code || error.message || String(error) };
   } finally {
-    try {
-      if (refreshPoints) await refreshPointsFromApi({ reason: 'finishPrint:verification' });
-    } finally {
-      checking = false;
-    }
+    if (refreshPoints) await refreshPointsFromApi({ reason: 'finishPrint:verification' });
   }
 }
 
@@ -421,6 +444,10 @@ export function printRewardPointsPending(before, after, expectedPoints = 5) {
 }
 
 export function removeUncreditedPrintFile(finishPrint, file, random = Math.random) {
+  if (file?.flowSlicer) {
+    finishPrint.flowProfiles = (finishPrint.flowProfiles || []).filter(p => p.profileId !== file.flowSlicer.profileId || p.plateIndex !== file.flowSlicer.plateIndex);
+    return finishPrint;
+  }
   const id = String(file?.id || '').trim();
   const name = String(file?.name || '').trim();
   finishPrint.cloudFiles = (finishPrint.cloudFiles || []).filter((item) => item !== name);
@@ -434,6 +461,12 @@ export function removeUncreditedPrintFile(finishPrint, file, random = Math.rando
 export function learnPrintDuration(finishPrint, file, printRecord) {
   const duration = printRecordDurationSeconds(printRecord);
   if (!duration) return 0;
+  if (file?.flowSlicer) {
+    const profile = (finishPrint.flowProfiles || []).find(p => p.profileId === file.flowSlicer.profileId && p.plateIndex === file.flowSlicer.plateIndex);
+    if (profile) profile.printTime = duration;
+    file.printTime = duration;
+    return duration;
+  }
 
   const id = String(file?.id || '').trim();
   const name = String(file?.name || '').trim();
