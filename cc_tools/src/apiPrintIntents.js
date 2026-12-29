@@ -37,6 +37,22 @@ export async function readPrintIntent(deviceName, directory = printIntentsDirect
   }
 }
 
+// Discover persisted FlowSlicer submissions after a restart, without sending
+// anything or relying on whichever printer/profile is currently selected.
+export async function listFlowPrintIntents(directory = printIntentsDirectory()) {
+  let names;
+  try { names = await fs.readdir(directory); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const intents = [];
+  for (const name of names.filter(name => /^[a-f0-9]{64}\.json$/.test(name)).sort()) {
+    const stored = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'));
+    if (!stored?.flowSlicer || !stored.accepted?.taskId || !stored.payload?.deviceName) continue;
+    const intent = await readPrintIntent(stored.payload.deviceName, directory);
+    if (intent && path.basename(filename(intent.payload.deviceName, directory)) === name) intents.push(intent);
+  }
+  return intents.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+}
+
 export async function writePrintIntent(intent, directory = printIntentsDirectory(), { create = false } = {}) {
   await fs.mkdir(directory, { recursive: true });
   const target = filename(intent.payload.deviceName, directory);
@@ -118,7 +134,8 @@ export async function releaseConfirmedPrintTracking(pending, { directory = print
 export async function printIntentStatus(deviceName, directory = printIntentsDirectory()) {
   const intent = await readPrintIntent(deviceName, directory);
   if (!intent || intent.accepted?.printId) return null;
-  return { revision: printIntentRevision(intent), startedAt: intent.startedAt, fileName: intent.payload.taskName || '', uncertain: true };
+  return { revision: printIntentRevision(intent), startedAt: intent.startedAt, fileName: intent.payload.taskName || '', uncertain: true,
+    accepted: Boolean(intent.flowSlicer && intent.accepted?.taskId) };
 }
 
 function finite(value) {

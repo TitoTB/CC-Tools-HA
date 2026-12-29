@@ -1672,7 +1672,9 @@ function renderFinishPrinterStatuses() {
     const selectedFileId = files.some((file) => file.id === state.finishPrintStatusSelections[printer.printerName])
       ? state.finishPrintStatusSelections[printer.printerName]
       : '';
-    const lockedGcodeLabel = uncertainSubmission ? t`Envío sin confirmar: ${printer.submissionIntent.fileName}` : printer.gcodeName
+    const lockedGcodeLabel = uncertainSubmission ? printer.submissionIntent.accepted
+      ? t`Envío aceptado; confirmación pendiente: ${printer.submissionIntent.fileName}`
+      : t`Envío sin confirmar: ${printer.submissionIntent.fileName}` : printer.gcodeName
       || (disconnected ? t('Impresora desconectada') : successfullyFinished ? t('Impresión finalizada') : t('Selector no disponible'));
     const selectorEmptyLabel = favoriteSource ? t('Selecciona diseños con el corazón') : fileState.loading
       ? t('Buscando G-code compatibles...')

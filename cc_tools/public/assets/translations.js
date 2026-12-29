@@ -1411,5 +1411,9 @@ export const english = {
   "La impresión desde perfiles admite Ender-3 V3 (F001).": "Printing from profiles supports Ender-3 V3 (F001).",
   "La impresora «{0}» está identificada como «{1}». La impresión desde perfiles admite Ender-3 V3 (F001).": "Printer “{0}” is identified as “{1}”. Printing from profiles supports Ender-3 V3 (F001).",
   "El catálogo de «{0}» supera el límite de consulta de esta función.": "The catalog for “{0}” exceeds this feature's query limit.",
-  "Impresión para Ender-3 V3 (F001), boquilla de 0,4 mm y una bobina de Hyper PLA. Los colores del perfil se unifican.": "Printing for Ender-3 V3 (F001), a 0.4 mm nozzle and one spool of Hyper PLA. Profile colors are unified."
+  "Impresión para Ender-3 V3 (F001), boquilla de 0,4 mm y una bobina de Hyper PLA. Los colores del perfil se unifican.": "Printing for Ender-3 V3 (F001), a 0.4 mm nozzle and one spool of Hyper PLA. Profile colors are unified.",
+  "Envío FlowSlicer aceptado: {0}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.": "FlowSlicer submission accepted: {0}. Confirmation pending; tracking will recover automatically without submitting another print.",
+  "Envío Make aceptado: {0}. Confirmación pendiente; se recuperará automáticamente sin repetir la impresión.": "Make submission accepted: {0}. Confirmation pending; tracking will recover automatically without submitting another print.",
+  "Envío FlowSlicer aceptado; confirmación pendiente. Se recuperará el seguimiento automáticamente sin repetir la impresión.": "FlowSlicer submission accepted; confirmation pending. Tracking will recover automatically without submitting another print.",
+  "Envío aceptado; confirmación pendiente: {0}": "Submission accepted; confirmation pending: {0}"
 };
