@@ -30,14 +30,15 @@ async function fixture(t) {
   let time = Date.parse('2026-12-29T12:00:00Z'), current = '42', available = true;
   let config = { community: structuredClone(COMMUNITY_DEFAULT), crealityProfile: profile('42'), crealityFavorites: [DEFAULT_FAVORITE_PROFILE, profile('99')],
     tasks: Object.fromEntries(['modelDownloads','comments','modelLikes','modelCollections','modelBoosts'].map(k => [k, { enabled: false, prioritizeFavorites: false, favoriteOnly: false }])) };
-  const requests = [], removed = [], queries = [];
+  const requests = [], removed = [], queries = [], indexRequests = [];
   let response = () => Response.json({ ok: true, profiles: [profile('42'), profile('99'), profile('100'), profile('100'), DEFAULT_FAVORITE_PROFILE] });
   const options = { directory, now: () => time, read: async () => structuredClone(config), write: async value => { config = structuredClone(value); },
+    scheduleIndex: async () => { indexRequests.push(time); },
     deactivate: async id => removed.push(id), session: () => ({ available, userId: available ? current : '' }), ensureSession: async () => {},
     post: async (endpoint, body) => { queries.push({ endpoint, body }); assert.equal(endpoint, '/api/cxy/v3/user/getInfo'); return { ok: available, result: { profileUserInfo: { base: { userId: current, nickName: 'Current user', avatar: '' } } } }; },
     fetcher: async (url, opts) => { assert.ok(url.startsWith('https://aguacatec.es/wp-json/cc-tools/v1/')); const secret = JSON.parse(await fs.readFile(path.join(directory, 'community-registration.json'))); assert.equal(opts.headers.Authorization, `Bearer ${secret.credential}`); assert.equal(opts.redirect, 'error'); requests.push({ action: url.split('/').at(-1), body: JSON.parse(opts.body), headers: opts.headers }); return response(); } };
   const service = createCommunityService(options);
-  return { service, options, requests, removed, queries, config: () => config, time: () => time,
+  return { service, options, requests, removed, queries, indexRequests, config: () => config, time: () => time,
     advance: ms => { time += ms; }, account: id => { current = id; config.crealityProfile = profile(id); }, loggedIn: v => { available = v; }, response: fn => { response = fn; } };
 }
 
@@ -98,7 +99,7 @@ test('a session/profile mismatch refuses enrollment before contacting WordPress'
 
 test('one staggered ordinary daily sync persists through restart, including a closed Creality session', async t => {
   const f = await fixture(t); await f.service.toggle(true);
-  const next = Date.parse(f.config().community.nextSyncAt); assert.equal(Math.floor(next / 86400000), Math.floor(f.time() / 86400000) + 1);
+  const next = Date.parse(f.config().community.nextSyncAt); assert.ok(next > f.time() && next <= f.time() + 86400000);
   await f.service.tick(); assert.equal(f.requests.length, 1);
   f.loggedIn(false); f.advance(next - f.time() + 1); await createCommunityService(f.options).tick();
   assert.deepEqual(f.requests.map(r => r.action), ['join','sync']); assert.equal(f.queries.length, 1);
@@ -124,6 +125,58 @@ test('membership refreshes profiles at activation and daily, then clears them on
   await f.service.toggle(true);
   assert.deepEqual(f.config().community.profiles.map(p => p.userId), ['42', '102']);
   assert.deepEqual(f.requests.map(r => r.action), ['join', 'sync', 'leave', 'join']);
+});
+
+test('first daily deadlines are staggered and never more than 24 hours away', () => {
+  for (const hour of [0, 6, 12, 18, 23.99]) for (let n = 0; n < 100; n++) {
+    const now = Date.parse('2026-12-29T00:00:00Z') + hour * 3600000;
+    const due = Date.parse(nextCommunitySync(now, `installation-${n}`));
+    assert.ok(due > now && due <= now + 86400000);
+    assert.equal(Date.parse(nextCommunitySync(due, `installation-${n}`)), due + 86400000);
+  }
+});
+
+test('old first deadlines are repaired after update without requiring opt-out', async t => {
+  const f = await fixture(t); await f.service.toggle(true);
+  const correct = f.config().community.nextSyncAt;
+  f.config().community.nextSyncAt = new Date(Date.parse(correct) + 86400000).toISOString();
+  await createCommunityService(f.options).tick();
+  assert.equal(f.config().community.nextSyncAt, correct);
+  assert.equal(f.requests.length, 1);
+  f.advance(Date.parse(correct) - f.time() + 1);
+  await f.service.tick();
+  assert.equal(f.requests.at(-1).action, 'sync');
+});
+
+test('manual refresh receives new authors and starts indexing without leave/join or postponing the next daily slot', async t => {
+  const f = await fixture(t); await f.service.toggle(true);
+  const due = f.config().community.nextSyncAt;
+  await assert.rejects(f.service.refresh(), { code: 'COMMUNITY_REFRESH_COOLDOWN' });
+  assert.equal(f.requests.length, 1);
+  f.advance(60001);
+  f.response(() => Response.json({ ok: true, profiles: [profile('42'), profile('100'), profile('101')] }));
+  const refreshed = await f.service.refresh();
+  assert.deepEqual(f.requests.map(r => r.action), ['join', 'sync']);
+  assert.equal(refreshed.enabled, true);
+  assert.deepEqual(refreshed.profiles.map(p => p.userId), ['42', '100', '101']);
+  assert.equal(Date.parse(f.config().community.nextSyncAt), Date.parse(due) > f.time() ? Date.parse(due) : Date.parse(due) + 86400000);
+  assert.equal(f.indexRequests.length, 2);
+  await f.service.tick();
+  assert.equal(f.requests.length, 2);
+  await assert.rejects(f.service.refresh(), { code: 'COMMUNITY_REFRESH_COOLDOWN' });
+  await f.service.toggle(false);
+  await assert.rejects(f.service.refresh(), { code: 'COMMUNITY_NOT_ACTIVE' });
+});
+
+test('manual refresh errors preserve membership and honor retry backoff without repeating join', async t => {
+  const f = await fixture(t); await f.service.toggle(true); f.advance(60001);
+  const profiles = structuredClone(f.config().community.profiles);
+  f.response(() => { throw Error('Offline'); });
+  const result = await f.service.refresh();
+  assert.equal(result.enabled, true); assert.equal(result.status, 'error');
+  assert.deepEqual(result.profiles, profiles);
+  await assert.rejects(f.service.refresh(), { code: 'COMMUNITY_REFRESH_COOLDOWN' });
+  assert.deepEqual(f.requests.map(r => r.action), ['join', 'sync']);
 });
 
 test('corrupted registration cannot keep community enabled after local opt-out', async t => {

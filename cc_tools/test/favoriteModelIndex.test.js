@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { favoriteSyncPlan, selectFavoriteCandidates, shouldSyncConfiguredFavorites } from '../src/favoriteModelIndex.js';
+import { favoriteSyncPlan, communitySyncPlan, selectFavoriteCandidates, shouldSyncConfiguredFavorites } from '../src/favoriteModelIndex.js';
+
+test('community authors are indexed immediately and subsequently once daily, with five-minute error retries', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z');
+  assert.equal(communitySyncPlan({ indexStatus: 'pending' }, now).due, true);
+  const recent = { indexStatus: 'ready', indexedAt: new Date(now - 1000).toISOString(), fullIndexedAt: new Date(now - 1000).toISOString() };
+  assert.equal(communitySyncPlan(recent, now).due, false);
+  assert.equal(communitySyncPlan(recent, now + 86399000).due, true);
+  assert.equal(communitySyncPlan({ ...recent, indexStatus: 'error' }, now).due, false);
+  assert.equal(communitySyncPlan({ ...recent, indexStatus: 'error' }, now + 299000).due, true);
+  assert.equal(communitySyncPlan({ indexStatus: 'error', indexedAt: new Date(now).toISOString() }, now).due, false);
+});
 
 test('pospone la indexación inicial hasta completar el asistente', () => {
   assert.equal(shouldSyncConfiguredFavorites({ setup: { assistantCompleted: false } }), false);

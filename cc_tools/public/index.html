@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CC Tools</title>
     <link rel="icon" type="image/png" href="/assets/app-icon.png">
-    <link rel="stylesheet" href="/assets/styles.css?v=1.0.66">
+    <link rel="stylesheet" href="/assets/styles.css?v=1.0.67">
   </head>
   <body>
     <header class="topbar">
@@ -1092,7 +1092,7 @@
     </div>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="/assets/app.js?v=1.0.66" type="module"></script>
+    <script src="/assets/app.js?v=1.0.67" type="module"></script>
     <div id="community-modal" class="modal" hidden>
       <div id="community-confetti" class="wizard-confetti" aria-hidden="true"></div>
       <section class="modal-card community-modal-card" role="dialog" aria-modal="true" aria-labelledby="community-title" aria-describedby="community-description">
@@ -1100,6 +1100,7 @@
         <p id="community-description" class="muted">Añade tu perfil al listado comunitario para ganar más puntos, y ayuda a los demás miembros a conseguir su objetivo! Solo tienes que activar la siguiente casilla!</p>
         <div class="community-share-row"><label for="community-enabled">Compartir mi perfil</label><label class="switch"><input id="community-enabled" type="checkbox"><span></span></label></div>
         <p id="community-message" class="community-message" role="status" aria-live="polite"></p>
+        <div class="modal-actions"><button id="community-refresh" type="button" class="secondary">Actualizar comunidad</button></div>
       </section>
     </div>
   </body>

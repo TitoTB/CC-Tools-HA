@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.67
+
+- Corrige la primera sincronización comunitaria: utiliza la próxima franja escalonada dentro de las siguientes 24 horas, sin saltarse un día. Al actualizar repara las fechas antiguas que podían retrasarla casi 48 horas y conserva la cadencia diaria después de las consultas manuales.
+- Encola la indexación de los autores nuevos en cuanto llega el directorio, sin una segunda espera diaria. La cola procesa un autor cada vez y evita duplicados; conserva la revisión diaria de los autores conocidos y reintenta errores de API después de cinco minutos.
+- Añade «Actualizar comunidad» en el popup para consultar el directorio sin salir ni volver a inscribirse. Actualiza los contadores, conserva los metadatos de indexación e inicia la consulta de los autores nuevos en segundo plano. Protege frente a pulsaciones repetidas y conserva los perfiles anteriores ante errores de red.
+- Incluye los mensajes nuevos en español e inglés. No requiere actualizar el plugin WordPress.
+
 ## 1.0.66
 
 - Corrige el seguimiento de FlowSlicer cuando Creality acepta el envío pero la consulta posterior agota su tiempo: conserva el trabajo como aceptado con confirmación pendiente, reintenta solo las consultas y recupera el registro exacto sin repetir el envío ni el laminado.
