@@ -43,6 +43,10 @@ export async function recoverStalePendingFinishPrint(now = new Date()) {
   const config = await readConfig();
   const pending = config.tasks.finishPrint.pendingVerification;
   if (!isCompletedPendingFromPreviousDay(pending, now)) return { status: 'unchanged' };
+  if (pending.flowSlicer?.rating
+    && !['published', 'already-rated', 'unconfirmed', 'invalid', 'disabled'].includes(pending.flowRating?.status)) {
+    return { status: 'unchanged' }; // The monitor must still finish the rating after a restart.
+  }
 
   try {
     return await finalizeCompletedWithoutVerifiedReward(config, pending, {

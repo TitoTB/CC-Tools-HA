@@ -9,7 +9,7 @@ process.env.CCTOOLS_DATA_DIR = directory;
 const { readConfig, writeConfig, readRuns, readDesigns } = await import('../src/storage.js');
 const { rememberApiSession, clearApiSession } = await import('../src/apiSession.js');
 const { writePrintIntent, readPrintIntent, printIntentsDirectory } = await import('../src/apiPrintIntents.js');
-const { checkPendingFinishPrint, stopFinishPrintMonitor } = await import('../src/finishPrintMonitor.js');
+const { checkPendingFinishPrint, stopFinishPrintMonitor, recoverStalePendingFinishPrint } = await import('../src/finishPrintMonitor.js');
 after(async () => { stopFinishPrintMonitor(); await fs.rm(directory, { recursive: true, force: true }); });
 const printId = 'a'.repeat(24), gcodeId = 'b'.repeat(24), profileId = 'c'.repeat(24), groupId = 'd'.repeat(24), taskId = 'e'.repeat(24);
 const base = Date.parse('2026-12-29T13:00:00Z'), deviceName = 'virtual-v3';
@@ -86,6 +86,9 @@ test('temporary rating lookup timeout preserves the exact print and later publis
   assert.equal((await checkPendingFinishPrint()).status, 'rating_pending');
   assert.equal(f.ratings(), 0);
   assert.equal((await readConfig()).tasks.finishPrint.pendingVerification.printId, printId);
+  assert.ok(await readPrintIntent(deviceName));
+  const tomorrow = new Date(base + 86400000);
+  assert.equal((await recoverStalePendingFinishPrint(tomorrow)).status, 'unchanged');
   assert.ok(await readPrintIntent(deviceName));
   t.mock.timers.setTime(base + 300000);
   assert.equal((await checkPendingFinishPrint()).status, 'credited');
