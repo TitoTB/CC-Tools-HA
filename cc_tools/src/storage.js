@@ -4,9 +4,11 @@ import { reconcilePrintRunRewards } from './printRunHistory.js';
 import path from 'path';
 import { canonicalModelUrl, modelKeyFromUrl, modelSlugFromUrl, sameModelIdentity } from './modelIdentity.js';
 import { DEFAULT_FAVORITE_PROFILE, normalizeFavoriteProfiles } from './favoriteProfiles.js';
+import { COMMUNITY_DEFAULT, effectiveFavoriteProfiles, normalizeCommunity } from './communityProfiles.js';
 import { activateFinishPrintProfile, normalizeFinishPrintProfiles } from './finishPrintProfiles.js';
 import { normalizeShopOrdersState } from './shopOrdersState.js';
 import { mergePointTransactions } from './pointsCounter.js';
+import { normalizeInterface } from './language.js';
 
 const DATA_DIR = process.env.CCTOOLS_DATA_DIR || path.resolve('data');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
@@ -28,6 +30,7 @@ let configBackupReady = false;
 
 const DEFAULT_CONFIG = {
   timezone: 'Europe/Madrid',
+  interface: { language: 'auto', detectedLanguage: 'es' },
   setup: {
     assistantCompleted: false
   },
@@ -47,6 +50,8 @@ const DEFAULT_CONFIG = {
     autoLoginLastMessage: ''
   },
   crealityFavorites: [{ ...DEFAULT_FAVORITE_PROFILE }],
+  community: { ...COMMUNITY_DEFAULT, profiles: [] },
+  favoritePrintSelections: {},
   automationHealth: {
     state: 'active',
     reasonCode: '',
@@ -481,6 +486,9 @@ export async function updateDesignAction(designId, actionKey, outcome = 'credite
 
 export async function reconcileFavoriteModels(profile, models = [], options = {}) {
   return enqueue('designs', async () => {
+    if (profile.isCommunity && !effectiveFavoriteProfiles(await readConfig()).some(p => p.userId === String(profile.userId))) {
+      return { created: 0, updated: 0, seen: 0, removed: true };
+    }
     const designs = await readDesignsInternal(false);
     const now = new Date().toISOString();
     const seen = new Set();
@@ -648,14 +656,58 @@ export async function markDesignBoosted(designId) {
   });
 }
 
+function applyDesignMakeRating(designs, entry, excluded = []) {
+  const flow = entry?.flowSlicer, rating = entry?.flowRating;
+  if (!flow || !['published', 'already-rated'].includes(rating?.status)
+    || !/^[a-f0-9]{24}$/i.test(String(flow.modelGroupId || ''))
+    || !/^[a-f0-9]{24}$/i.test(String(flow.profileId || '')) || !entry.printId) return false;
+  const incoming = normalizeDesignRecord({ modelGroupId: flow.modelGroupId,
+    url: flow.url || `https://www.crealitycloud.com/es/model-detail/${flow.modelGroupId}?profileId=${flow.profileId}`,
+    title: flow.title || 'Diseño valorado', author: flow.author || '', ownerUserId: String(flow.authorUserId || ''),
+    authorUrl: /^\d+$/.test(String(flow.authorUserId || '')) ? `https://www.crealitycloud.com/es/user/${flow.authorUserId}` : '',
+    indexedOnly: true, downloadedAt: '' }).record;
+  const same = item => item.modelGroupId === incoming.modelGroupId || (item.modelSlug && item.modelSlug === incoming.modelSlug) || sameModelIdentity(item, incoming);
+  if (excluded.some(same)) return false;
+  let design = designs.find(same);
+  if (!design) { design = newDesignRecord(incoming); designs.unshift(design); }
+  const entries = Array.isArray(design.makeRatings) ? design.makeRatings : [];
+  if (entries.some(item => item.printId === String(entry.printId))) return false;
+  const date = rating.attemptedAt || entry.finishedAt || entry.createdAt;
+  const completedAt = Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : new Date().toISOString();
+  const score = rating.status === 'published' && Number.isInteger(Number(rating.score)) && Number(rating.score) >= 1 && Number(rating.score) <= 5 ? Number(rating.score) : null;
+  entries.push({ printId: String(entry.printId), profileId: flow.profileId, status: rating.status, score, completedAt });
+  entries.sort((a,b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
+  design.makeRatings = entries;
+  design.makeCompleted = true;
+  design.makeCompletedAt = entries[0].completedAt;
+  design.makeScore = entries[0].score;
+  design.modelGroupId ||= incoming.modelGroupId;
+  for (const key of ['author', 'authorUrl', 'ownerUserId']) if (!design[key]) design[key] = incoming[key];
+  design.updatedAt = latestTimestamp([design.updatedAt, completedAt]);
+  return true;
+}
+
+export async function recordDesignMakeRating(entry) {
+  return enqueue('designs', async () => {
+    const designs = await readDesignsInternal(false);
+    const changed = applyDesignMakeRating(designs, entry, await readJsonArray(EXCLUDED_DESIGNS_PATH));
+    if (changed) await writeJsonAtomic(DESIGNS_PATH, designs);
+    return changed;
+  });
+}
+
 export async function reconcileDesignActionHistory() {
   return enqueue('designs', async () => {
     const designs = await readDesignsInternal(false);
     const runs = await readJsonArray(LOGS_PATH);
+    const excluded = await readJsonArray(EXCLUDED_DESIGNS_PATH);
     const reconciled = new Set();
     let changed = false;
 
     for (const run of runs) {
+      if (run.taskId === 'finishPrint' && run.details?.flowRating) {
+        changed = applyDesignMakeRating(designs, { ...run.details, finishedAt: run.finishedAt, createdAt: run.createdAt }, excluded) || changed;
+      }
       if (run.taskId === 'comments') {
         const commentRecords = Array.isArray(run.details?.commented) && run.details.commented.length
           ? run.details.commented
@@ -877,6 +929,7 @@ export async function setDesignActionCompleted(designId, actionKey, completed) {
 
 function normalizeStoredConfig(stored) {
   const config = mergeConfig(DEFAULT_CONFIG, stored);
+  config.interface = normalizeInterface(config.interface);
   delete config.telegram.notifyOnMadeToShinePrize;
   if (!stored.tasks?.madeToShine?.settingsVersion && config.tasks.madeToShine.windowStart === '18:00') {
     config.tasks.madeToShine.windowStart = '08:00';
@@ -896,6 +949,7 @@ function normalizeStoredConfig(stored) {
     Math.min(10, Number(config.tasks.modelDownloads.dailyLimit) || 0)
   );
   config.crealityFavorites = normalizeFavoriteProfiles(config.crealityFavorites);
+  config.community = normalizeCommunity(config.community);
   config.shopGoal = normalizeStoredShopGoal(config.shopGoal);
   config.shopOrders = normalizeShopOrdersState(config.shopOrders);
   config.points.transactions = mergePointTransactions(config.points.transactions, []);

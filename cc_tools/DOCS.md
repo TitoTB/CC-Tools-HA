@@ -19,6 +19,30 @@ Antes de iniciar el complemento puedes configurar:
 
 La configuración, la sesión del navegador, el historial y las capturas se almacenan en `/data`. Home Assistant conserva estos datos durante las actualizaciones y los incluye en las copias de seguridad del complemento.
 
+Las preferencias de idioma y comunidad se guardan en la misma configuración. Conserva también `community-registration.json`, el historial privado de Make y los registros de envíos: contienen la credencial de inscripción y las protecciones frente a impresiones o valoraciones duplicadas. Actualizar el complemento conserva `/data`; no es necesario desinstalarlo.
+
+## Idioma
+
+En **Ajustes > Sesión > Idioma**, elige Automático, Español o English. Se guarda al cambiarlo. Automático utiliza el primer idioma del navegador: español para es/gl/eu/ca y valenciano, con sus variantes, e inglés para el resto. La selección manual prevalece; no cambia tu zona horaria ni las programaciones. En automático, las notificaciones usan el último idioma detectado por la interfaz. Los registros antiguos se traducen al mostrarlos, sin reescribir los datos originales.
+
+## Biblioteca, Favoritos y Make
+
+En **Mis impresoras**, el selector de origen alterna los G-code de tu Biblioteca y los perfiles de Favoritos. El corazón amarillo de la barra abre el catálogo de autores favoritos para agregar o quitar diseños de tu selección. La tabla permite ordenar por autor o tiempo y muestra diez resultados por página. Se excluyen tus propios modelos. **Programar impresiones** permite utilizar las mismas fuentes.
+
+La impresión desde perfiles adapta por API una bandeja compatible para **Ender-3 V3 (F001), boquilla de 0,4 mm y PLA**. Mantiene los ajustes de proceso del autor, verifica la geometría y los parámetros y confirma el G-code antes del envío. Las otras impresoras siguen utilizando Biblioteca; un cambio de nombre no sustituye la identificación del modelo en Creality.
+
+El corazón de **Programar impresiones** crea una **Programación Make** con horario, cantidad e intervalo. Busca modelos ajenos aún no valorados primero en Favoritos y después en el catálogo general; alterna autores y duraciones, con un tiempo final superior a 15 e inferior a 90 minutos. Las nuevas programaciones parten de diez impresiones diarias. Publica cinco estrellas solo después de comprobar el trabajo exacto finalizado correctamente y verifica la recompensa por separado.
+
+Un seguimiento pendiente se consulta antes de iniciar otro trabajo. Si necesitas usar **Eliminar proceso**, CC Tools comprueba el estado antes de liberar un intento; no convierte un resultado desconocido en una impresión correcta ni acredita puntos por ello. Ante un error de archivo, el diagnóstico incluye diseño, perfil, bandeja, entrada interna y límites. Make puede omitir un archivo de modelo rechazado antes del envío, pero no ignora errores del paquete común de parámetros o envíos inciertos.
+
+## Comunidad
+
+Activa **Compartir mi perfil** desde el corazón de la cabecera para compartir la cuenta Creality verificada con la comunidad de Aguacatec. Activa la prioridad de favoritos en descargas, comentarios, likes, colecciones y boosts; no habilita las tareas. Si desmarcas una prioridad y aceptas el aviso, se solicita la baja inmediatamente sin guardar la programación, preservando los cambios pendientes del formulario.
+
+En Favoritos aparece una única tarjeta Comunidad. El directorio y los catálogos se actualizan diariamente de forma escalonada; los autores personales y comunitarios se deduplican. Los contadores incluyen tu perfil solo para estadísticas. Los perfiles sin diseños pueden participar y tendrán sus publicaciones en cuenta al actualizarse el catálogo.
+
+La inscripción se renueva al sincronizar y caduca tras 30 días sin renovación. La salida local es inmediata y los otros miembros la reciben en su siguiente sincronización. WordPress recibe datos públicos del perfil y una credencial propia de la instalación, nunca la sesión de Creality. El directorio es `https://aguacatec.es/wp-json/cc-tools/v1`; la primera inscripción confía en el cliente y no realiza verificación independiente de propiedad. El plugin administrativo y su contrato están disponibles en el repositorio.
+
 ## Chromium y verificaciones de seguridad
 
 Las tareas intentan primero la API de Creality Cloud. Cuando se necesita el respaldo o un acceso interactivo, el navegador de sesión se inicia como un proceso visible independiente y Playwright se conecta mediante CDP. Mantiene el perfil existente en `/data/browser-session/chromium`, incluidas sus cookies y almacenamiento local. No requiere cambiar ajustes ni volver a iniciar sesión si el perfil sigue siendo válido. La conexión de depuración usa un puerto temporal en loopback dentro del contenedor; no se publica en Home Assistant.

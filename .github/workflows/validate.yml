@@ -52,6 +52,13 @@ jobs:
         uses: docker/setup-qemu-action@v3
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+      - name: Read app version
+        id: app
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version: *"\([^"]*\)"/\1/p' cc_tools/config.yaml | head -n 1)"
+          test -n "${version}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
       - name: Build ${{ matrix.architecture }} image
         uses: docker/build-push-action@v6
         with:
@@ -59,7 +66,18 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           build-args: |
-            BUILD_VERSION=1.0.8
+            BUILD_VERSION=${{ steps.app.outputs.version }}
             BUILD_ARCH=${{ matrix.architecture }}
           cache-from: type=gha,scope=${{ matrix.architecture }}
           cache-to: type=gha,mode=max,scope=${{ matrix.architecture }}
+
+  wordpress:
+    name: WordPress plugin tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Run plugin tests
+        run: docker run --rm -v "${{ github.workspace }}/wordpress/cc-tools:/plugin:ro" -w /plugin php:8.3-cli php -n tests/run.php
+      - name: Lint plugin PHP
+        run: docker run --rm -v "${{ github.workspace }}/wordpress/cc-tools:/plugin:ro" -w /plugin php:8.3-cli sh -c 'find . -name "*.php" -print0 | xargs -0 -n1 php -n -l'

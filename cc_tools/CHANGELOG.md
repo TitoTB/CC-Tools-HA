@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.65
+
+- Incorpora impresión API-first desde perfiles compatibles de autores favoritos mediante FlowSlicer, tanto en Mis impresoras como en Programar impresiones. Permite alternar Biblioteca/Favoritos y seleccionar modelos en un catálogo con imagen, autor, duración, ordenación y paginación. Esta primera implementación admite Ender-3 V3 (F001), boquilla de 0,4 mm y PLA; conserva los ajustes de proceso del autor al adaptar la bandeja.
+- Añade Programación Make: utiliza primero diseños de autores favoritos y después el catálogo general, excluye diseños propios y previamente valorados, alterna autores y duraciones y admite bandejas de más de 15 y menos de 90 minutos. Las nuevas programaciones parten de 10 impresiones diarias y permiten ajustar horario e intervalo. Comprueba de nuevo la duración tras laminar y publica una valoración de cinco estrellas solo después de confirmar la finalización del trabajo correspondiente.
+- Mejora la recuperación de envíos, el tiempo restante, la verificación de impresiones y la resolución manual de seguimientos huérfanos. Protege los intentos antes de enviar y evita repetir impresiones o valoraciones cuyo resultado no esté confirmado.
+- Registra las valoraciones Make en Diseños y clasifica sus puntos como Valoración. Unifica Qualified Model Points Reward bajo Modelos cualificados y actualiza los puntos acreditados mediante el historial de la API.
+- Incorpora Comunidad voluntaria: corazón blanco sobre degradado ámbar, popup de participación con confeti y tarjeta agregada de favoritos. El alta utiliza la cuenta de Creality verificada, activa la prioridad de favoritos y sincroniza el directorio diariamente de forma escalonada. Desmarcar la prioridad y aceptar el aviso da de baja inmediatamente sin guardar la programación; conserva los cambios pendientes del formulario. El contador y la última incorporación incluyen el perfil propio solo para estadísticas.
+- Incluye el plugin WordPress CC Tools para gestionar el directorio comunitario, altas, bajas, bloqueos y caducidad de 30 días. No crea cuentas WordPress ni recibe la sesión de Creality. La primera inscripción confía en la identidad comunicada por el cliente; no implementa verificación independiente de propiedad frente a clientes modificados.
+- Añade español/inglés con detección del primer idioma del navegador: español para es/gl/eu/ca y valenciano, incluidas variantes regionales, e inglés para el resto. Ajustes > Sesión > Idioma permite elegir Automático, Español o English, con guardado inmediato. Adapta textos, fechas, números y mensajes conocidos sin cambiar nombres de diseños, autores, ficheros ni respuestas técnicas originales.
+- Amplía las traducciones de logs, también del historial y los TXT descargados. Prioriza las plantillas específicas y traduce mensajes compuestos de impresión y valoración sin modificar los registros guardados.
+- Corrige el rechazo de modelos 3MF con archivos internos legítimos superiores a 64 MiB: permite hasta 128 MiB por entrada de modelo, conserva 64 MiB para parámetros, 256 MiB totales y 40 MiB comprimidos, y mantiene comprobaciones de integridad, rutas y geometría. El diagnóstico identifica diseño, perfil, bandeja, entrada interna, tamaños y motivo. Make omite un modelo rechazado antes de cualquier envío y conserva el diagnóstico; los fallos comunes de parámetros y los envíos inciertos detienen la ejecución.
+- Conserva las programaciones existentes, la biblioteca, la sesión y el historial. Comunidad y las programaciones Make nuevas requieren activación explícita.
+
 ## 1.0.64
 
 - Retira la opción de notificación exclusiva de premios de Made to Shine y su envío independiente por Telegram. Los premios siguen apareciendo en los registros.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { refreshPointsFromApi } from '../src/pointsSync.js';
+import { refreshPointsFromApi, createDeferredPointsSync } from '../src/pointsSync.js';
 
 const snapshot = {
   status: 'current', total: 105, earnedToday: 5, transactionCount: 1,
@@ -83,4 +83,37 @@ test('un fallo de almacenamiento no se propaga al resultado de la tarea', async 
     saveConfig: async () => { throw new Error('disco'); }
   });
   assert.equal(result.status, 'unavailable');
+});
+
+test('recoge Add a make acreditado después de la valoración sin repetir la publicación ni duplicar puntos', async () => {
+  let config = { points: { total: 105, date: snapshot.date, transactions: [] } };
+  let credited = false;
+  const timers = [];
+  const refresh = () => refreshPointsFromApi({ logger, loadConfig: async () => structuredClone(config), saveConfig: async next => { config = next; },
+    readSnapshot: async () => ({ ...snapshot, total: credited ? 160 : 105,
+      updatedAt: credited ? '2026-12-01T10:00:15Z' : snapshot.updatedAt,
+      earnedToday: credited ? 55 : 0,
+      transactions: credited ? [{ date:snapshot.date,time:'11:00:01',amount:55,type:'Valoración',sourceType:'Add Make' }] : [] }) });
+  await refresh();
+  assert.equal(config.points.total,105);
+  const deferred = createDeferredPointsSync({ refresh, setTimer: (callback, delay) => { const t={callback,delay};timers.push(t);return t; }, clearTimer() {} });
+  deferred.schedule('make:rating');
+  assert.deepEqual(timers.map(t=>t.delay),[15000,60000]);
+  credited = true;
+  await timers[0].callback();
+  assert.equal(config.points.total,160);
+  assert.equal(config.points.transactions[0].type,'Valoración');
+  await timers[1].callback();
+  assert.equal(config.points.transactions.length,1);
+  assert.equal(config.points.total,160);
+});
+
+test('agrupa valoraciones cercanas y cancela las consultas pendientes al detenerse', async () => {
+  const timers=[],cleared=[];let calls=0;
+  const deferred=createDeferredPointsSync({refresh:async()=>{calls++;},setTimer:(callback,delay)=>{const t={callback,delay};timers.push(t);return t;},clearTimer:t=>cleared.push(t)});
+  deferred.schedule('first');deferred.schedule('second');
+  assert.equal(cleared.length,2);
+  await timers[0].callback();assert.equal(calls,0);
+  await timers[2].callback();assert.equal(calls,1);
+  deferred.cancel();await timers[3].callback();assert.equal(calls,1);
 });

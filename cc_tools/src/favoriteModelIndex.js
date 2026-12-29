@@ -2,6 +2,7 @@ import { withIsolatedBrowser } from './browserManager.js';
 import { readApiFavorite, scanApiFavorite } from './apiFavorites.js';
 import { canonicalModelUrl, modelKeyFromUrl } from './modelIdentity.js';
 import { normalizeFavoriteProfiles, normalizeFavoriteAvatarUrl } from './favoriteProfiles.js';
+import { effectiveFavoriteProfiles } from './communityProfiles.js';
 import { readFavoriteProfileFromPage } from './crealityFavoriteProfile.js';
 import { appendRun, readConfig, readDesigns, readRuns, reconcileFavoriteModels, writeConfig } from './storage.js';
 
@@ -82,24 +83,45 @@ export async function queueConfiguredFavoriteSyncs() {
 
   const designs = await readDesigns();
   let statsChanged = false;
-  for (const profile of config.crealityFavorites) {
+  const profiles = effectiveFavoriteProfiles(config);
+  for (const profile of profiles) {
     const indexedModels = designs.filter((design) =>
       String(design.favoriteProfileId || '') === String(profile.userId || '')
         && design.favoriteActive === true);
     const lastModelIndexedAt = latestDiscoveredAt(indexedModels, profile.lastModelIndexedAt);
     if (profile.indexedModelCount !== indexedModels.length) {
       profile.indexedModelCount = indexedModels.length;
+      const saved = config.crealityFavorites.find(p => p.userId === profile.userId) || config.community?.profiles?.find(p => p.userId === profile.userId);
+      if (saved) saved.indexedModelCount = indexedModels.length;
       statsChanged = true;
     }
     if (lastModelIndexedAt && profile.lastModelIndexedAt !== lastModelIndexedAt) {
       profile.lastModelIndexedAt = lastModelIndexedAt;
+      const saved = config.crealityFavorites.find(p => p.userId === profile.userId) || config.community?.profiles?.find(p => p.userId === profile.userId);
+      if (saved) saved.lastModelIndexedAt = lastModelIndexedAt;
       statsChanged = true;
     }
   }
   if (statsChanged) await writeConfig(config);
-  const profiles = normalizeFavoriteProfiles(config.crealityFavorites);
   const now = Date.now();
-  for (const profile of profiles) {
+  let communityQueued = 0;
+  for (let index = 0; index < profiles.length; index++) {
+    const profile = profiles[index];
+    if (profile.isCommunity) {
+      // Spread community authors over the day instead of enqueueing the whole
+      // directory after every restart. Existing personal favorites keep their cadence.
+      if (communityQueued >= 3) continue;
+      const phase = communityAuthorPhase(`${config.community.profileId}:${profile.userId}`);
+      const checkedAt = Date.parse(profile.indexedAt || '');
+      const dayStart = Math.floor(now / 86400000) * 86400000;
+      const next = Number.isFinite(checkedAt) ? Math.max(checkedAt + 86400000, Math.floor(checkedAt / 86400000 + 1) * 86400000 + phase) : dayStart + phase;
+      if (now < next) continue;
+      const saved = config.community.profiles.find(p => p.userId === profile.userId);
+      if (saved) { saved.indexedAt = new Date(now).toISOString(); await writeConfig(config); }
+      queueFavoriteProfileSync(profile, { full: true });
+      communityQueued++;
+      continue;
+    }
     const plan = favoriteSyncPlan(profile, now);
     if (plan.due) queueFavoriteProfileSync(profile, { full: plan.full });
   }
@@ -139,7 +161,7 @@ export async function syncFavoriteProfile(profile, options = {}) {
     throw new Error('No se pudo confirmar el listado de diseños del perfil. Se conserva el índice anterior y se reintentará la consulta.');
   }
   const currentConfig = await readConfig();
-  if (!normalizeFavoriteProfiles(currentConfig.crealityFavorites).some((item) => item.userId === profile.userId)) {
+  if (!effectiveFavoriteProfiles(currentConfig).some((item) => item.userId === profile.userId)) {
     return { ok: false, removed: true, models: 0 };
   }
 
@@ -187,6 +209,7 @@ export async function scanFavoriteProfile(profile, options = {}) {
     const scan = await scanApiFavorite(apiIdentity);
     if (scan) return scan;
   }
+  if (profile.isCommunity) throw new Error('No se pudo consultar el catálogo comunitario por API. Se conserva el índice y se revisará en su próxima actualización diaria.');
   return withIsolatedBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     await page.goto(`${profile.profileUrl}/model`, { waitUntil: 'domcontentloaded' });
@@ -289,10 +312,17 @@ export function selectFavoriteCandidates(designs = [], field = '', ownUserId = '
 
 async function updateProfileSyncState(userId, patch) {
   const config = await readConfig();
-  const profile = config.crealityFavorites.find((item) => String(item.userId || '') === String(userId || ''));
+  const profile = config.crealityFavorites.find((item) => String(item.userId || '') === String(userId || ''))
+    || (config.community?.enabled ? config.community.profiles.find((item) => String(item.userId || '') === String(userId || '')) : null);
   if (!profile) return;
   Object.assign(profile, patch);
   await writeConfig(config);
+}
+
+export function communityAuthorPhase(userId) {
+  let hash = 2166136261;
+  for (const c of String(userId)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
+  return hash % 86400000;
 }
 
 async function appendFavoriteSyncError(profile, error, source) {

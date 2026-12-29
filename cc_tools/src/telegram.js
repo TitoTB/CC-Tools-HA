@@ -1,3 +1,5 @@
+import { translateGeneratedMessage } from './language.js';
+
 export async function sendTelegram(config, text, options = {}) {
   if (!config.telegram.enabled || !config.telegram.botToken || !config.telegram.chatId) {
     return { sent: false, message: 'Telegram no configurado.' };
@@ -11,7 +13,7 @@ export async function sendTelegram(config, text, options = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: config.telegram.chatId,
-        text,
+        text: translateGeneratedMessage(text, config),
         parse_mode: options.parseMode,
         disable_web_page_preview: true
       }),

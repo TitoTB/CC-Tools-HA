@@ -1,0 +1,6 @@
+.cc-tools h1 { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.cc-tools-logo { width: 48px; height: 48px; object-fit: contain; }
+.cc-tools-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+.cc-tools table { overflow-wrap: anywhere; }
+.cc-tools-actions form { display: inline-block; margin: 0 4px 6px 0; }
+.cc-tools-pagination { display: flex; align-items: center; gap: 8px; margin-top: 16px; }

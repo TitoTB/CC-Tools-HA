@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { apiPost } from './apiSession.js';
-import { readPrintLifecycle } from './printLifecycle.js';
+import { readPrintLifecycle, devicePrintObservation, printTimeMs } from './printLifecycle.js';
 
 const locks = new Set();
 export const apiPrintExecution = { channel: 'api', label: 'API', fallbackUsed: false };
@@ -62,7 +62,7 @@ export async function settleConfirmedPrintIntent(pending, record, { directory = 
   });
 }
 
-export async function releaseConfirmedPrintTracking(pending, { directory = printIntentsDirectory(), post = apiPost, parseRecord } = {}) {
+export async function releaseConfirmedPrintTracking(pending, { directory = printIntentsDirectory(), post = apiPost, parseRecord, allowLostTracking = false, now = Date.now() } = {}) {
   if (!pending?.deviceName || !pending.printId) throw printIntentError('printer-identity-required', 'Actualiza Mis impresoras antes de eliminar el seguimiento.');
   return withPrintIntentLock(pending.deviceName, directory, async () => {
     const intent = await readPrintIntent(pending.deviceName, directory);
@@ -72,13 +72,46 @@ export async function releaseConfirmedPrintTracking(pending, { directory = print
     const record = await readPrintLifecycle(parseRecord({ code: 0, result: response.result }), {
       printId: pending.printId, gcodeId: pending.file?.id, deviceName: pending.deviceName, startedAt: pending.startedAt
     }, { post });
-    if (record.printId !== pending.printId || (!record.completed && !record.failed)) {
+    if (record?.printId !== pending.printId
+      || (record.diagnostics?.deviceName && record.diagnostics.deviceName !== pending.deviceName)
+      || (record.gcodeId && pending.file?.id && record.gcodeId !== pending.file.id)) {
+      throw printIntentError('record-identity-mismatch', 'El registro no corresponde a esta impresión. No se eliminó el seguimiento.');
+    }
+    let trackingResolution = null;
+    if (!record.completed && !record.failed && allowLostTracking === true) {
+      const submittedAt = Date.parse(pending.startedAt || '');
+      const start = Math.max(Number.isFinite(submittedAt) ? submittedAt : 0, printTimeMs(record.printStartTime) || 0);
+      if (!start || !Number.isFinite(submittedAt) || now - start < 120000) {
+        throw printIntentError('submission-too-recent', 'El envío aún puede estar en curso. Espera dos minutos antes de eliminar el seguimiento.');
+      }
+      const device = await post('/api/rest/print/cluster/devices/getDeviceDetail', { dn: pending.deviceName });
+      const detail = device.result;
+      const observation = devicePrintObservation(detail);
+      const stateAt = printTimeMs(observation.stateUpdatedAt);
+      const identityAt = printTimeMs(observation.printIdentityUpdatedAt);
+      const idleConfirmed = device.ok && Array.isArray(detail?.iotAttr)
+        && observation.deviceName === pending.deviceName && observation.connected === true
+        && observation.state === 0 && finite(detail.idleState) === 0
+        && !observation.printId.trim() && !detail.givenPrintId && !detail.latestPrintId
+        && stateAt >= start && identityAt >= start && stateAt <= now + 60000 && identityAt <= now + 60000;
+      if (!idleConfirmed) {
+        throw printIntentError('idle-without-job-not-confirmed', 'No se ha confirmado que la impresora esté conectada, inactiva y sin trabajo identificado. No se eliminó el seguimiento.', {
+          printId: pending.printId, deviceName: pending.deviceName, deviceQueryOk: Boolean(device.ok), observation
+        });
+      }
+      trackingResolution = { reason: 'manual-idle-without-job', outcome: 'unknown', verifiedAt: new Date(now).toISOString(),
+        deviceName: observation.deviceName, connected: true, state: observation.state, printId: observation.printId,
+        stateUpdatedAt: new Date(stateAt).toISOString(), printIdentityUpdatedAt: new Date(identityAt).toISOString(),
+        previousPrintId: pending.printId, reportedRecordState: record.printState };
+    }
+    if (!record.completed && !record.failed && !trackingResolution) {
       throw printIntentError('print-still-active-or-unconfirmed', 'No se ha confirmado que esta impresión haya terminado. No se eliminó el seguimiento ni se enviará otra impresión.', {
         printId: pending.printId, printState: record.printState, deviceName: pending.deviceName
       });
     }
     if (intent) await removePrintIntent(pending.deviceName, directory);
-    return { printRecord: record, execution: apiPrintExecution, releasedIntent: Boolean(intent) };
+    return { printRecord: record, execution: apiPrintExecution, releasedIntent: Boolean(intent),
+      outcomeUnknown: Boolean(trackingResolution), trackingResolution };
   });
 }
 
@@ -95,6 +128,21 @@ function finite(value) {
 // Only inspect IDs reported by this device. A matching filename alone never proves identity.
 export async function inspectPrintIntent(intent, { post = apiPost, parseRecord }) {
   const deviceName = intent.payload.deviceName;
+  let flowPrintId = '';
+  // FlowSlicer creates a new G-code when sending the verified 3MF. Recover the
+  // actual ID only through the exact accepted task and its exact print record.
+  if (intent.flowSlicer && intent.accepted?.taskId && !intent.accepted.printId) {
+    const query = await post('/api/rest/print/cluster/ctl/queryPrintTask', { deviceName }, { web: true });
+    const task = query.result;
+    if (query.ok && task?.taskInfo?.taskId === intent.accepted.taskId && task.printInfo?.id && task.printInfo.id !== intent.flowSlicer.beforePrintId) {
+      const response = await post('/api/cxy/v3/print/record/detail', { id: task.printInfo.id }, { web: true });
+      const raw = response.result, offset = Number(raw?.printStartTime) * 1000 - Date.parse(intent.startedAt);
+      if (response.ok && raw?.id === task.printInfo.id && raw.deviceName === deviceName && raw.id3mf === intent.flowSlicer.profileId && raw.modelGroupId === intent.flowSlicer.modelGroupId && /^[a-f0-9]{24}$/i.test(raw.gcodeId || '') && raw.gcodeId === task.taskInfo.gcodeId && offset >= -120000 && offset <= 300000) {
+        flowPrintId = raw.id;
+        intent.payload.gcodeId = raw.gcodeId;
+      }
+    }
+  }
   const response = await post('/api/rest/print/cluster/devices/getDeviceDetail', { dn: deviceName });
   const detail = response.result;
   if (!response.ok || !Array.isArray(detail?.iotAttr) || (detail.deviceName && detail.deviceName !== deviceName)) {
@@ -106,7 +154,7 @@ export async function inspectPrintIntent(intent, { post = apiPost, parseRecord }
   const online = !offline && (attributes.active === true || connection === 1);
   const state = finite(attributes.state);
   const idle = online && state !== null && ![1, 5].includes(state) && (state === 0 || finite(detail.idleState) === 0);
-  const ids = [...new Set([attributes.printId, detail.givenPrintId, detail.latestPrintId].filter(Boolean).map(String))];
+  const ids = [...new Set([flowPrintId, attributes.printId, detail.givenPrintId, detail.latestPrintId].filter(Boolean).map(String))];
   const matches = [];
   const candidates = [];
   let recordsVerified = true;
@@ -162,7 +210,8 @@ export async function inspectPrintIntent(intent, { post = apiPost, parseRecord }
 }
 
 export function recoveredPrintResult(intent) {
-  return { ...intent.accepted, file: { id: intent.payload.gcodeId, name: intent.payload.taskName },
+  return { ...intent.accepted, file: { id: intent.payload.gcodeId, name: intent.payload.taskName, ...(intent.flowSlicer ? { printTime: intent.flowSlicer.printTime, flowSlicer: intent.flowSlicer } : {}) },
+    ...(intent.flowSlicer ? { flowSlicer: intent.flowSlicer } : {}),
     execution: apiPrintExecution, rewardVerification: { status: 'pending', before: intent.rewardBefore },
     recoveredSubmission: true, submissionStartedAt: intent.startedAt };
 }
@@ -185,6 +234,7 @@ export async function resolvePrintIntent(deviceName, revision, { directory = pri
     if (now - Date.parse(intent.startedAt) < 120000) throw printIntentError('submission-too-recent', 'El envío aún puede estar en curso. Espera dos minutos antes de resolverlo.');
     const { inspection, result } = await recoverUncertainPrint(intent, { directory, post, parseRecord });
     if (result) return { recovered: true, result };
+    if (intent.flowSlicer) throw printIntentError('flowslicer-task-unconfirmed', 'FlowSlicer puede seguir laminando en la nube. Vuelve a consultar el mismo perfil para recuperar su tarea; no se liberará un envío sin confirmar.', inspection);
     if (!inspection.idle || !inspection.recordsVerified) throw printIntentError('idle-not-confirmed', 'No se ha confirmado que la impresora esté conectada e inactiva. No se liberará el intento.', inspection);
     await removePrintIntent(deviceName, directory);
     return { released: true, file: { id: intent.payload.gcodeId, name: intent.payload.taskName }, inspection };

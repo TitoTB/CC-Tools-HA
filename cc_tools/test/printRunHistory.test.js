@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { t, html as localizeHtml, configureLanguage } from '../public/assets/i18n.js';
 import { reconcilePrintRunRewards } from '../src/printRunHistory.js';
 import { countCreditedFinishPrintRun, isFinishPrintStartRun } from '../src/finishPrintSelection.js';
 
@@ -94,10 +95,17 @@ test('el badge del inicio muestra Puntos: Sí después de resolver el histórico
   const source = fs.readFileSync(new URL('../public/assets/app.js', import.meta.url), 'utf8');
   const begin = source.indexOf('function renderRunIndicators(');
   const finish = source.indexOf('\nfunction downloadVisibleLogs(', begin);
-  const context = vm.createContext({ escapeHtml: String });
+  const context = vm.createContext({ escapeHtml: String, t, html: localizeHtml });
   vm.runInContext(source.slice(begin, finish), context);
   const html = context.renderRunIndicators(initial);
   assert.match(html, /Puntos: Sí/);
   assert.match(html, /Canal: API/);
   assert.doesNotMatch(html, /Pendiente/);
+  configureLanguage('en');
+  try {
+    const english = context.renderRunIndicators(initial);
+    assert.match(english, /Points: Yes/);
+    assert.match(english, /class="is-positive">Executed: Yes/);
+    assert.match(english, /class="is-positive">Points: Yes/);
+  } finally { configureLanguage('es'); }
 });

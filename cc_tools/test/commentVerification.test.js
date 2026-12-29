@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { t, html } from '../public/assets/i18n.js';
 import { beginCommentVerification, commentTextHash, evaluateCommentReward, recoverCommentPublication } from '../src/commentVerification.js';
 import { postComment, countTodayComments, commentSubmissionDiagnostic } from '../src/modelCommentTask.js';
 import { commentVerificationDiagnostic } from '../src/commentVerification.js';
@@ -143,7 +144,7 @@ test('el indicador reconoce publicaciones confirmadas antiguas y recompensas pen
   const source = fs.readFileSync(new URL('../public/assets/app.js', import.meta.url), 'utf8');
   const start = source.indexOf('function renderRunIndicators(');
   const end = source.indexOf('\nfunction downloadVisibleLogs(', start);
-  const context = vm.createContext({ escapeHtml: value => String(value) });
+  const context = vm.createContext({ escapeHtml: value => String(value), t, html });
   vm.runInContext(source.slice(start, end), context);
   const legacy = context.renderRunIndicators({ status: 'failed', details: { acted: [], commented: [{ id: 'posted' }], rewardVerification: { status: 'not_credited' } } });
   assert.match(legacy, /Ejecutada: Sí/);

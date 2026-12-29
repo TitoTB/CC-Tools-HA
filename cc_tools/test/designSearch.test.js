@@ -8,6 +8,11 @@ const designs = [
   { title: 'Caja sencilla', url: 'https://example.com/model-detail/simple-box' }
 ];
 
+test('ordena Diseños por valoración Make confirmada, sin tratar un resultado desconocido como cinco estrellas', () => {
+  const records=[{title:'Pending'},{title:'Rated',makeCompleted:true,makeScore:5},{title:'Existing rating',makeCompleted:true,makeScore:null}];
+  assert.deepEqual(sortDesigns(records,'make','desc').map(d=>d.title),['Rated','Existing rating','Pending']);
+});
+
 test('busca diseños sin distinguir mayúsculas ni acentos', () => {
   assert.deepEqual(filterDesigns(designs, 'DRAGON'), [designs[0]]);
 });
