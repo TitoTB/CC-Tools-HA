@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.72
+
+- Añade acceso mediante Ingress en un puerto interno exclusivo del Supervisor y conserva el puerto directo 8080 para la interfaz y la integración.
+- Adapta recursos, llamadas API, capturas y navegación a la ruta de Ingress, sin reescribir los datos del historial ni las direcciones externas.
+- Adapta el visor noVNC y su ruta WebSocket a ambos accesos, también al abrir otra pestaña y al reconectar. Comprueba los upgrades antes de cualquier petición HTTP y en ambos servidores.
+- Compacta la tabla de Diseños con columnas de ancho controlado y textos algo más pequeños para que la columna Valoración no quede fuera del contenedor.
+
 ## 1.0.71
 
 - Corrige la planificación diaria de Made to Shine: muestra la ejecución completada de hoy, excluye la próxima ejecución de mañana y aplica el acento rojo del evento. Las consultas de estado y los intentos incompletos no cuentan como ejecución completada.

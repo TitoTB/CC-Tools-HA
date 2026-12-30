@@ -1,5 +1,8 @@
 import { t, html, getLocale, getLanguage, detectLanguage, configureLanguage, initializeI18n } from './i18n.js';
+import { appUrl, remoteBrowserUrl } from './webPaths.js';
 initializeI18n();
+const remoteBrowserLink = document.getElementById('novnc-link');
+if (remoteBrowserLink) remoteBrowserLink.href = remoteBrowserUrl();
 import { chooseFavoriteDesigns } from './favoritePrintUi.js';
 import { renderMadeToShine } from './madeToShineUi.js';
 import { createCommunityUi, communityCard, effectiveFavoriteAuthors } from './communityUi.js';
@@ -1422,7 +1425,7 @@ async function addCommentDraft() {
     if (file) {
       const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
       if (!allowed.includes(file.type)) throw new Error(t('Solo se admiten imágenes JPG, PNG, GIF o WebP.'));
-      const response = await fetch('/api/tasks/comments/images', {
+      const response = await fetch(appUrl('/api/tasks/comments/images'), {
         method: 'POST',
         headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) },
         body: file
@@ -2766,15 +2769,16 @@ async function openCrealityViewer() {
 
   viewer.document.write(html('<!doctype html><title>CC Tools</title><body style="margin:0;background:#0b0d10;color:#f4f7f6;font-family:system-ui;display:grid;place-items:center;height:100vh">Preparando Creality Cloud...</body>'));
 
-  const viewerWarmup = fetch(`/novnc/vnc.html?preflight=${Date.now()}`, {
+  const viewerWarmup = fetch(appUrl(`/novnc/vnc.html?preflight=${Date.now()}`), {
     cache: 'no-store',
     credentials: 'same-origin'
   }).catch(() => null);
   const result = await api('/api/tasks/creality/login/open', { method: 'POST' });
   if (result.ok) {
     await viewerWarmup;
-    viewer.location.href = result.url;
-    retryViewerConnection(viewer, result.url);
+    const viewerUrl = remoteBrowserUrl(result.url);
+    viewer.location.href = viewerUrl;
+    retryViewerConnection(viewer, viewerUrl);
     toast(t('Creality Cloud abierto en el visor remoto.'));
   } else {
     viewer.close();
@@ -3143,7 +3147,7 @@ function renderShopOrders(value = {}) {
         : html('<span class="points-shop-order-image points-shop-order-image-placeholder"></span>')}
       <div class="points-shop-order-details">
         <strong>${escapeHtml(order.title)}</strong>
-        <span class="points-shop-order-price"><img src="/assets/points.png" alt="">${formatPoints(order.points)} puntos</span>
+        <span class="points-shop-order-price"><img src="assets/points.png" alt="">${formatPoints(order.points)} puntos</span>
         ${order.statusKind === 'available' && order.useUrl
           ? html`<a class="points-shop-order-status points-shop-order-status-link" href="${escapeHtml(order.useUrl)}" target="_blank" rel="noopener noreferrer" title="Usar ahora">
               <span>${escapeHtml(t(order.status))}</span>
@@ -3933,7 +3937,7 @@ function setProgress(step, status) {
 
 function renderScreenshots(screenshots) {
   if (!screenshots.length) return '';
-  return html`<div class="screenshots">${screenshots.map((src) => html`<a href="${src}" target="_blank" rel="noreferrer">Captura</a>`).join('')}</div>`;
+  return html`<div class="screenshots">${screenshots.map((src) => html`<a href="${escapeHtml(appUrl(src))}" target="_blank" rel="noreferrer">Captura</a>`).join('')}</div>`;
 }
 
 function renderRunDetails(run) {
@@ -4077,7 +4081,7 @@ async function api(url, options = {}) {
   const requestUrl = method === 'GET'
     ? `${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}`
     : url;
-  const response = await fetch(requestUrl, {
+  const response = await fetch(appUrl(requestUrl), {
     method,
     cache: 'no-store',
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,

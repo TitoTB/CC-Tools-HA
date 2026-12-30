@@ -15,6 +15,14 @@ Antes de iniciar el complemento puedes configurar:
 3. Pulsa **Abrir interfaz web**.
 4. Completa el asistente para iniciar sesión en Creality Cloud y, opcionalmente, configurar Telegram.
 
+## Acceso web: Ingress y puerto directo
+
+**Abrir interfaz web** utiliza Ingress para mostrar CC Tools dentro de Home Assistant. Sirve tanto desde la red local como desde el acceso remoto que ya utilices para Home Assistant, incluido un dominio propio, Home Assistant Cloud o una VPN. Puedes activar **Mostrar en la barra lateral** en la página del complemento.
+
+Se mantiene el acceso directo en `http://IP_DE_HOME_ASSISTANT:8080`, con el puerto externo configurable en la pestaña Red del complemento. La integración de Home Assistant puede seguir consultando este puerto.
+
+Ingress utiliza el puerto interno 8099, que no se publica en el host y acepta únicamente al Supervisor. La interfaz, las API, las capturas y el navegador remoto usan la ruta de Ingress. El visor se abre en una pestaña aparte y conserva esa ruta para su conexión WebSocket y sus reconexiones. Si utilizas un proxy inverso para el dominio de Home Assistant, debe permitir WebSockets, igual que la propia interfaz de Home Assistant.
+
 ## Datos persistentes
 
 La configuración, la sesión del navegador, el historial y las capturas se almacenan en `/data`. Home Assistant conserva estos datos durante las actualizaciones y los incluye en las copias de seguridad del complemento.

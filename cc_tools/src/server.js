@@ -5,7 +5,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs/promises';
 import { fileURLToPath } from 'url';
-import { createProxyMiddleware } from 'http-proxy-middleware';
+import { createWebInterface, createWebServers } from './webAccess.js';
 import { openLoginBrowser, closeLoginBrowser } from './crealityTask.js';
 import {
   appendRun,
@@ -117,8 +117,6 @@ app.use('/api', (_req, res, next) => {
   });
   next();
 });
-
-app.use('/assets', express.static(path.join(publicDir, 'assets')));
 
 app.get('/api/status', async (req, res) => {
   const printerInventory = await printerMetadataSync.refresh().catch(() => []);
@@ -1572,14 +1570,8 @@ async function pauseForLoginAndNotify(taskId, error) {
   }
 }
 
-app.use('/screenshots', express.static(screenshotsDir()));
-app.use('/novnc', createProxyMiddleware({
-  target: 'http://127.0.0.1:6081',
-  changeOrigin: true,
-  ws: true,
-  pathRewrite: { '^/novnc': '' }
-}));
-app.use('/', express.static(publicDir, { index: 'index.html' }));
+const web = createWebInterface({ publicDir, screenshotsPath: screenshotsDir() });
+app.use(web.router);
 
 const startupConfig = await readConfig();
 await reconcileDownloadRewardHistory();
@@ -1595,8 +1587,14 @@ communityService.start();
 profileFollowingService.start();
 startDesignMetadataRepair();
 
-const server = app.listen(port, host, () => {
+const { direct: server, ingress: ingressServer } = createWebServers(app, web, {
+  ingressEnabled: process.env.CCTOOLS_INGRESS === 'true'
+});
+server.listen(port, host, () => {
   console.log(`CC Tools escuchando en http://${host}:${port}`);
+});
+if (ingressServer) ingressServer.listen(8099, host, () => {
+  console.log('[ingress] CC Tools disponible en el puerto interno 8099.');
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {
@@ -1609,8 +1607,9 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     profileFollowingService.stop();
     stopDesignMetadataRepair();
     await shutdownBrowser();
-    server.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 5000).unref();
+    await Promise.all([server, ingressServer].filter(Boolean).map(listener => new Promise(resolve => listener.close(resolve))));
+    process.exit(0);
   });
 }
 

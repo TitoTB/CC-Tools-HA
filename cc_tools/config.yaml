@@ -1,5 +1,5 @@
 name: CC Tools
-version: "1.0.71"
+version: "1.0.72"
 slug: cc_tools
 description: Automatiza tareas de Creality Cloud desde Home Assistant
 url: https://github.com/TitoTB/CC-Tools-HA
@@ -11,6 +11,10 @@ startup: services
 boot: auto
 init: false
 webui: "http://[HOST]:[PORT:8080]"
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:tools
+panel_title: CC Tools
 ports:
   8080/tcp: 8080
 ports_description:
