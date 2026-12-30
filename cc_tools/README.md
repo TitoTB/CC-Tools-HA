@@ -10,6 +10,8 @@ Activa Comunidad desde el corazón de la cabecera si deseas compartir tu perfil 
 
 Consulta la pestaña **Documentación** para revisar la zona horaria y completar el asistente de puesta en marcha.
 
+Desde la versión **1.0.72**, **Abrir interfaz web** utiliza **Ingress** para acceder a CC Tools dentro de Home Assistant, también desde su acceso remoto habitual. Puedes activar **Mostrar en la barra lateral**. Se conserva el acceso directo por el puerto **8080**, su asignación externa y la compatibilidad con la integración de Home Assistant. El navegador remoto funciona mediante ambos accesos.
+
 ## Made to Shine
 
 La tarjeta Made to Shine permite programar los votos del evento Creality Cloud Awards 2026 a creadores y diseños. Elige candidatos al azar en cada ronda, respeta los votos ya realizados y participa automáticamente en los sorteos disponibles, con un máximo de dos al día. El contador muestra 0/2, 1/2 o 2/2 sorteos.

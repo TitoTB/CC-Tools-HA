@@ -6,6 +6,7 @@ OPTIONS_FILE="/data/options.json"
 export CCTOOLS_DATA_DIR="/data"
 export CCTOOLS_HOST="0.0.0.0"
 export CCTOOLS_PORT="8080"
+export CCTOOLS_INGRESS="true"
 export TZ="$(jq -r '.timezone // "Europe/Madrid"' "$OPTIONS_FILE" 2>/dev/null || echo "Europe/Madrid")"
 
 mkdir -p /data/screenshots /data/browser-session
