@@ -13,11 +13,13 @@ function diagnosed(error) {
 }
 
 export function createFlowSliceRetry({ directory = process.env.CCTOOLS_DATA_DIR || path.resolve('data'),
-  account = () => apiSessionState().userId, now = Date.now } = {}) {
+  account = () => apiSessionState().userId, now = Date.now, isSpeedUp = false } = {}) {
   const file = path.join(directory, 'flowslicer-retry.json');
   let queue = Promise.resolve();
   const locked = fn => { const result = queue.catch(() => {}).then(fn); queue = result.catch(() => {}); return result; };
   const currentAccount = () => /^\d{1,20}$/.test(String(account() || '')) ? String(account()) : '';
+  // Records written before 1.0.70 belong to the formerly forced accelerated mode.
+  const sameMode = record => record && (record.isSpeedUp !== false) === isSpeedUp;
   async function load() {
     try {
       const state = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -34,12 +36,12 @@ export function createFlowSliceRetry({ directory = process.env.CCTOOLS_DATA_DIR 
     await fs.rename(file + '.tmp', file);
   }
   function cooldown(record) {
-    if (!record || Number(record.retryAt || 0) <= now()) return;
+    if (!sameMode(record) || Number(record.retryAt || 0) <= now()) return;
     const minutes = Math.max(1, Math.ceil((record.retryAt - now()) / 60000));
     const error = flowError('FLOWSLICER_SLICE_COOLDOWN', `FlowSlicer espera antes de repetir un laminado rechazado por derechos de uso. Reintento disponible en ${minutes} minutos. No se envió ninguna impresión.`);
     error.retryAt = new Date(record.retryAt).toISOString();
     error.technical = { stage: 'slice-cooldown', endpoint: ENDPOINT, responseCode: 400006,
-      retryAt: error.retryAt, failureCount: record.failures, noSliceRequested: true, noPrintSubmitted: true };
+      retryAt: error.retryAt, failureCount: record.failures, isSpeedUp, noSliceRequested: true, noPrintSubmitted: true };
     throw diagnosed(error);
   }
   return {
@@ -52,15 +54,16 @@ export function createFlowSliceRetry({ directory = process.env.CCTOOLS_DATA_DIR 
         const userId = currentAccount();
         const state = userId ? await load() : { version: 1, accounts: {} };
         cooldown(state.accounts[userId]);
-        const response = await post(ENDPOINT, body);
+        const response = await post(ENDPOINT, { ...body, isSpeedUp });
         if (!response.ok && response.reason === 'API_ERROR' && Number(response.code ?? response.diagnostic?.responseCode) === 400006) {
-          const failures = Math.min(10, Math.max(0, Number(state.accounts[userId]?.failures) || 0) + 1);
+          const previous = sameMode(state.accounts[userId]) ? state.accounts[userId] : null;
+          const failures = Math.min(10, Math.max(0, Number(previous?.failures) || 0) + 1);
           const retryAt = now() + flowSliceRetryDelay(failures);
-          if (userId) { state.accounts[userId] = { failures, retryAt }; await save(state); }
+          if (userId) { state.accounts[userId] = { failures, retryAt, isSpeedUp }; await save(state); }
           const error = flowError('FLOWSLICER_ENTITLEMENT_REJECTED', 'Creality Cloud rechazó el laminado al comprobar los derechos de uso (400006). Puede estar relacionado con permisos o cuota; comprueba el laminado desde la web de Creality. No se envió ninguna impresión.');
           error.retryAt = new Date(retryAt).toISOString();
           error.technical = { stage: 'slice-submission', endpoint: ENDPOINT,
-            api: summarizeApiResponse(response, ENDPOINT), retryAt: error.retryAt, failureCount: failures,
+            api: summarizeApiResponse(response, ENDPOINT), retryAt: error.retryAt, failureCount: failures, isSpeedUp,
             quotaExhaustedConfirmed: false, noPrintSubmitted: true };
           throw diagnosed(error);
         }

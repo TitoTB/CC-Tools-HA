@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CC Tools</title>
     <link rel="icon" type="image/png" href="/assets/app-icon.png">
-    <link rel="stylesheet" href="/assets/styles.css?v=1.0.69">
+    <link rel="stylesheet" href="/assets/styles.css?v=1.0.70">
   </head>
   <body>
     <header class="topbar">
@@ -310,8 +310,18 @@
                 </span>
               </label>
               <div class="session-divider"></div>
+              <h3>Seguimiento de perfiles</h3>
+              <label class="check-option session-auto-login-option session-profile-following-option" for="profile-following-enabled">
+                <input id="profile-following-enabled" type="checkbox">
+                <span>
+                  <strong>Permitir seguimiento automático en Creality Cloud</strong>
+                  <small>Seguirás a todos los miembros de la comunidad (y ellos a ti), aumentado la visibilidad de tus diseños.</small>
+                </span>
+              </label>
+              <p id="profile-following-status" class="muted session-profile-following-status" role="status" aria-live="polite"></p>
+              <div class="session-divider"></div>
               <div class="panel-heading compact-heading">
-                <div><p class="eyebrow">CC Tools</p><h2>Idioma</h2></div>
+                <div><h2>Idioma</h2></div>
               </div>
               <div class="session-inline-setting">
                 <label class="session-inline-field" for="session-language">
@@ -324,16 +334,6 @@
                 </label>
               </div>
               <p class="muted session-language-note">El idioma automático utiliza la preferencia del navegador. La selección se guarda automáticamente.</p>
-              <div class="session-divider"></div>
-              <h3>Seguimiento de perfiles</h3>
-              <label class="check-option session-auto-login-option session-profile-following-option" for="profile-following-enabled">
-                <input id="profile-following-enabled" type="checkbox">
-                <span>
-                  <strong>Permitir seguimiento automático en Creality Cloud</strong>
-                  <small>Seguirás a todos los miembros de la comunidad (y ellos a ti), aumentado la visibilidad de tus diseños.</small>
-                </span>
-              </label>
-              <p id="profile-following-status" class="muted session-profile-following-status" role="status" aria-live="polite"></p>
               <div class="session-divider"></div>
               <div class="panel-heading compact-heading">
                 <div>
@@ -1102,7 +1102,7 @@
     </div>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="/assets/app.js?v=1.0.69" type="module"></script>
+    <script src="/assets/app.js?v=1.0.70" type="module"></script>
     <div id="community-modal" class="modal" hidden>
       <div id="community-confetti" class="wizard-confetti" aria-hidden="true"></div>
       <section class="modal-card community-modal-card" role="dialog" aria-modal="true" aria-labelledby="community-title" aria-describedby="community-description">

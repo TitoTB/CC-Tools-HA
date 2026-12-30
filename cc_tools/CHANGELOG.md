@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.70
+
+- Corrige la solicitud forzada de aceleración de FlowSlicer (#48): utiliza el modo normal (`isSpeedUp: false`) tanto al laminar como al enviar la impresión. Mantiene los ajustes de la pieza, la verificación del G-code y las protecciones contra envíos duplicados.
+- Los reintentos del modo normal no heredan la espera de los rechazos del modo acelerado de versiones anteriores. Si el servidor rechaza también el modo normal, conserva los reintentos espaciados y su persistencia tras reiniciar.
+- Elimina el mensaje «Estás ganando puntos extra gracias a la comunidad!» del popup de comunidad en español e inglés, conservando los avisos de error y sincronización pendiente.
+- Mueve Seguimiento de perfiles debajo del apartado Creality Cloud en Ajustes > Sesión y elimina el texto CC Tools situado encima de Idioma.
+
 ## 1.0.69
 
 - Elimina el mensaje «Seguimiento automático activado. Los perfiles se comprobarán en segundo plano.» del popup Únete a la comunidad y de Ajustes > Sesión > Seguimiento de perfiles, en ambos idiomas. Conserva los avisos de guardado y error.
