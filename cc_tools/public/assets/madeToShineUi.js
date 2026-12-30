@@ -34,8 +34,6 @@ function renderStatus() {
   const last = cached.last;
   const lines = [cached.error || '', ...(last?.notices || [])];
   $('shine-status').textContent = lines.filter(Boolean).join('\n');
-  const selections = Object.values(last?.selections || {}).flat().map(n => n.name).filter(Boolean);
-  $('shine-selections').textContent = selections.length ? t`Candidatos de esta ronda: ${selections.join(' · ')}` : '';
 }
 
 function draft() {
@@ -106,7 +104,6 @@ function mount(services) {
         <label class="check-option"><input id="shine-models" type="checkbox"><span>Votar diseños</span></label>
       </div>
       <p id="shine-status" class="muted" role="status" aria-live="polite"></p>
-      <p id="shine-selections" class="muted"></p>
       <div class="button-row modal-actions checkin-modal-actions">
       <button id="shine-run" class="secondary" type="button"><span>Ejecutar ahora</span></button><button id="shine-save" type="button"><span>Programar</span></button></div>
     </div></div>`);

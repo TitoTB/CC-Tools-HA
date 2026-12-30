@@ -1,6 +1,5 @@
 /* Made to Shine */
 #shine-status { white-space: pre-line; }
-#shine-selections { overflow-wrap: anywhere; }
 #shine-modal .panel-heading { position: relative; padding-right: 3rem; }
 #shine-close { position: absolute; top: 0; right: 0; }
 #shine-modal .modal-actions { flex-wrap: wrap; }
@@ -238,6 +237,25 @@ label span {
   font-size: 0.74rem;
   font-weight: 400;
   line-height: 1.45;
+}
+
+.session-profile-following-option input {
+  flex: 0 0 18px;
+}
+
+.session-profile-following-option span {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-profile-following-status {
+  margin: 8px 0 0 28px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.session-profile-following-status:empty {
+  display: none;
 }
 
 .session-save-button {
@@ -3064,8 +3082,8 @@ textarea {
 
 .favorite-profile-metrics {
   display: grid;
-  grid-template-columns: 102px 92px 138px;
-  flex: 0 0 332px;
+  grid-template-columns: 136px 92px 138px;
+  flex: 0 0 366px;
   align-self: stretch;
 }
 
@@ -4671,7 +4689,7 @@ textarea {
     order: 3;
     width: 100%;
     flex: 0 0 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(104px, 1fr) repeat(2, minmax(0, 1fr));
   }
 
   .favorite-profile-metric {
@@ -4826,7 +4844,7 @@ textarea {
 #shine-modal .shine-voting-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
 #shine-modal .shine-voting-options .check-option { margin: 0; font-size: .83rem; }
 #shine-modal .shine-voting-options input { flex: 0 0 auto; accent-color: #ef4359; }
-#shine-status:empty, #shine-selections:empty { display: none; }
+#shine-status:empty { display: none; }
 
 #shine-modal .shine-voting-options .check-option span { font-size: .83rem; }
 
@@ -4944,7 +4962,7 @@ textarea {
 @media (max-width: 600px) {
   .community-card { flex-wrap: wrap; }
   .community-card .community-details { flex: 1 1 calc(100% - 48px); width: auto; }
-  .community-card .favorite-profile-metrics { flex: 0 0 100%; width: 100%; order: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .community-card .favorite-profile-metrics { flex: 0 0 100%; width: 100%; order: 3; grid-template-columns: minmax(104px, 1fr) repeat(2, minmax(0, 1fr)); }
   .community-card .favorite-profile-metric { min-width: 0; }
 }
 @media (max-width: 600px) {

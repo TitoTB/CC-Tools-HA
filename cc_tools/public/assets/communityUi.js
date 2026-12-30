@@ -67,11 +67,9 @@ export function createCommunityUi({ getConfig, api, refresh, onJoined = () => {}
   const modal = $('community-modal');
   const toggle = $('community-enabled');
   const message = $('community-message');
-  const refreshButton = $('community-refresh');
   const button = $('open-community');
   let busy = false;
   let error = '';
-  let notice = '';
   let returnFocus = button;
   button.innerHTML = heartIcon;
 
@@ -80,9 +78,8 @@ export function createCommunityUi({ getConfig, api, refresh, onJoined = () => {}
     const enabled = community.enabled === true;
     toggle.checked = enabled;
     toggle.disabled = busy;
-    if (refreshButton) refreshButton.disabled = busy || !enabled || Boolean(community.pending);
     button.title = `Comunidad: ${enabled ? t('Activado') : t('Desactivado')}`;
-    message.textContent = t(error || (busy ? t('Guardando…') : notice || communityMessage(community)));
+    message.textContent = t(error || (busy ? t('Guardando…') : communityMessage(community)));
     document.querySelectorAll('[data-community-toggle]').forEach(control => {
       control.disabled = busy;
       control.setAttribute('aria-pressed', String(enabled));
@@ -91,7 +88,6 @@ export function createCommunityUi({ getConfig, api, refresh, onJoined = () => {}
   function open(source = button) {
     returnFocus = source;
     error = '';
-    notice = '';
     modal.hidden = false;
     button.setAttribute('aria-expanded', 'true');
     render();
@@ -107,7 +103,6 @@ export function createCommunityUi({ getConfig, api, refresh, onJoined = () => {}
     const wasEnabled = getConfig()?.community?.enabled === true;
     busy = true;
     error = '';
-    notice = '';
     render();
     try {
       const result = await api('/api/community', { method: 'POST', body: { enabled } });
@@ -126,18 +121,6 @@ export function createCommunityUi({ getConfig, api, refresh, onJoined = () => {}
     }
   }
   button.addEventListener('click', () => open());
-  refreshButton?.addEventListener('click', async () => {
-    if (busy) return;
-    busy = true; error = ''; notice = ''; render();
-    try {
-      const result = await api('/api/community/refresh', { method: 'POST', body: {} });
-      if (result.community) getConfig().community = result.community;
-      if (!result.ok) throw new Error(result.message || t('No se pudo actualizar la comunidad.'));
-      await refresh();
-      notice = t('Comunidad actualizada. Los catálogos se actualizarán en segundo plano.');
-    } catch (reason) { error = reason.message || t('No se pudo actualizar la comunidad.'); }
-    finally { busy = false; render(); }
-  });
   $('community-close').addEventListener('click', close);
   toggle.addEventListener('change', () => change(toggle.checked));
   modal.addEventListener('click', event => { if (event.target === modal) close(); });

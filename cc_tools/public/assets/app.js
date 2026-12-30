@@ -3,6 +3,8 @@ initializeI18n();
 import { chooseFavoriteDesigns } from './favoritePrintUi.js';
 import { renderMadeToShine } from './madeToShineUi.js';
 import { createCommunityUi, communityCard, effectiveFavoriteAuthors } from './communityUi.js';
+import { createProfileFollowingUi } from './profileFollowingUi.js';
+import { printerKey, printerReference, resolvePrinter, syncPrinterProfile, mergePrinterInventory } from './printerIdentity.js';
 const state = {
   finishPrintSources: {},
   finishPrintFavorites: {},
@@ -265,6 +267,7 @@ document.addEventListener('keydown', (event) => {
 
 const communityUi = createCommunityUi({ getConfig: () => state.config, api, refresh,
   onJoined: () => launchWizardConfetti($('#community-confetti')) });
+const profileFollowingUi = createProfileFollowingUi({ getConfig: () => state.config, api, refresh, notify: toast });
 const communityPriorityFields = {
   modelDownloads: fields.modelsPrioritizeFavorites,
   comments: fields.commentsPrioritizeFavorites,
@@ -1301,6 +1304,7 @@ async function refresh() {
   const result = await api('/api/status');
   if (!result.ok) throw new Error(errorMessage(result.error, result));
   state.config = result.config;
+  if (result.printerInventory?.length) applyPrinterInventory(result.printerInventory);
   state.scheduler = result.scheduler || { running: false, runningTask: '' };
   configureLanguage(state.config.interface?.language || 'auto');
   if ((!state.config.interface || state.config.interface.language === 'auto') && state.config.interface?.detectedLanguage !== detectLanguage()) {
@@ -1319,6 +1323,7 @@ async function refresh() {
   state.madeToShine = result.madeToShine || {};
   if (state.logs.page === 1) state.logs.items = state.latestRuns;
   render();
+  profileFollowingUi.render();
   setFavoriteRefreshButtonLoading(state.favoriteProfilesRefreshRunning);
   if (state.favoriteProfilesRefreshRunning && !favoriteRefreshPollTimer) startFavoriteRefreshPolling();
   maybeShowWizard();
@@ -1519,7 +1524,7 @@ function finishPrintProfilesFromConfig() {
 }
 
 function knownFinishPrinters() {
-  const printers = new Map(finishPrintProfilesFromConfig().map((profile) => [profile.printerName, {
+  const printers = finishPrintProfilesFromConfig().map((profile) => ({
     name: profile.printerName,
     deviceId: profile.printerDeviceId || '',
     deviceName: profile.printerDeviceName || '',
@@ -1527,11 +1532,27 @@ function knownFinishPrinters() {
     printerInterName: profile.printerInterName || '',
     deviceType: profile.printerDeviceType ?? null,
     imageUrl: profile.printerImageUrl || ''
-  }]));
-  for (const printer of state.finishPrintDiscovery.printers) {
-    if (printer?.name) printers.set(printer.name, printer);
-  }
-  return [...printers.values()];
+  }));
+  return mergePrinterInventory([...printers, ...state.finishPrintDiscovery.printers]);
+}
+
+function applyPrinterInventory(printers) {
+  const selected = knownFinishPrinters().find(p => printerKey(p) === state.finishPrintPrinterPicker || p.name === state.finishPrintPrinterPicker);
+  if ($$('.finish-printer-profile').length) state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
+  const before = JSON.stringify(state.finishPrintDraftProfiles);
+  state.finishPrintDiscovery.printers = mergePrinterInventory([...state.finishPrintDiscovery.printers, ...printers]);
+  const inventory = state.finishPrintDiscovery.printers;
+  state.finishPrintDraftProfiles = state.finishPrintDraftProfiles.map(profile => syncPrinterProfile(profile, inventory));
+  const task = state.config?.tasks?.finishPrint;
+  if (task?.printerProfiles) task.printerProfiles = task.printerProfiles.map(profile => syncPrinterProfile(profile, inventory));
+  state.finishPrintStatuses = state.finishPrintStatuses.map(status => {
+    const p = resolvePrinter(status, inventory);
+    return p ? { ...status, printerName: p.name, deviceName: p.deviceName, deviceId: p.deviceId,
+      telemetryId: p.telemetryId || status.telemetryId, imageUrl: p.imageUrl || status.imageUrl } : status;
+  });
+  if (selected) { const updated = resolvePrinter(selected, inventory); if (updated) state.finishPrintPrinterPicker = printerKey(updated); }
+  if (JSON.stringify(state.finishPrintDraftProfiles) !== before) renderFinishPrinterProfiles();
+  if (state.finishPrintStatuses.length) renderFinishPrinterStatuses();
 }
 
 async function loadFinishPrinterStatuses({ notify = false } = {}) {
@@ -1551,23 +1572,8 @@ async function loadFinishPrinterStatuses({ notify = false } = {}) {
     state.finishPrintStatuses = result.printers || [];
     for (const printer of state.finishPrintStatuses) {
       state.finishPrintFavorites[printer.deviceName] = printer.favoritePrintSelections || [];
-      const known = state.finishPrintDiscovery.printers.find((item) => item.name === printer.printerName);
-      if (!known && printer.printerName && printer.deviceName) {
-        state.finishPrintDiscovery.printers.push({
-          name: printer.printerName,
-          deviceName: printer.deviceName,
-          deviceId: printer.deviceId || '',
-          telemetryId: printer.telemetryId || '',
-          printerInterName: printer.printerInterName || '',
-          deviceType: printer.deviceType ?? null,
-          imageUrl: printer.imageUrl || ''
-        });
-      }
-      if (known && printer.telemetryId) known.telemetryId = printer.telemetryId;
-      const draft = state.finishPrintDraftProfiles.find((item) => item.printerName === printer.printerName);
-      if (draft && printer.telemetryId) draft.printerTelemetryId = printer.telemetryId;
-      if (draft && printer.imageUrl) draft.printerImageUrl = printer.imageUrl;
     }
+    applyPrinterInventory(state.finishPrintStatuses);
     renderFinishPrinterStatuses();
     await loadFinishPrinterStatusFiles({ force: notify, button });
     if (notify) toast(t('Estado de impresoras actualizado.'));
@@ -1667,10 +1673,11 @@ function renderFinishPrinterStatuses() {
       ? html`<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(printer.printerName)}">`
       : html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></svg>');
     const fileState = state.finishPrintStatusFiles;
-    const favoriteSource = state.finishPrintSources[printer.printerName] === 'favorites';
-    const files = favoriteSource ? favoritePrintFilesForPrinter(printer.printerName) : finishStatusFilesForPrinter(printer.printerName);
-    const selectedFileId = files.some((file) => file.id === state.finishPrintStatusSelections[printer.printerName])
-      ? state.finishPrintStatusSelections[printer.printerName]
+    const identity = printerKey(printer);
+    const favoriteSource = state.finishPrintSources[identity] === 'favorites';
+    const files = favoriteSource ? favoritePrintFilesForPrinter(printer) : finishStatusFilesForPrinter(printer.printerName);
+    const selectedFileId = files.some((file) => file.id === state.finishPrintStatusSelections[identity])
+      ? state.finishPrintStatusSelections[identity]
       : '';
     const lockedGcodeLabel = uncertainSubmission ? printer.submissionIntent.accepted
       ? t`Envío aceptado; confirmación pendiente: ${printer.submissionIntent.fileName}`
@@ -1692,7 +1699,7 @@ function renderFinishPrinterStatuses() {
       </select>
     </div>`;
     const canPrint = canSelectGcode && Boolean(selectedFileId);
-    return html`<article class="finish-printer-status-card ${stateClass}" data-printer-name="${escapeHtml(printer.printerName)}" data-device-name="${escapeHtml(printer.deviceName || '')}" data-intent-revision="${escapeHtml(printer.submissionIntent?.revision || '')}">
+    return html`<article class="finish-printer-status-card ${stateClass}" data-printer-key="${escapeHtml(identity)}" data-printer-name="${escapeHtml(printer.printerName)}" data-device-name="${escapeHtml(printer.deviceName || '')}" data-intent-revision="${escapeHtml(printer.submissionIntent?.revision || '')}">
       <div class="finish-printer-image">${image}</div>
       <div class="finish-printer-status-content">
         <div class="finish-printer-status-heading">
@@ -1720,8 +1727,8 @@ function availablePersonalFavoritePrints(rows) {
   return (rows || []).filter(row => authors.has(String(row.authorUserId)));
 }
 
-function favoritePrintFilesForPrinter(printerName) {
-  const printer = knownFinishPrinters().find(p => p.name === printerName);
+function favoritePrintFilesForPrinter(reference) {
+  const printer = resolvePrinter(typeof reference === 'string' ? { name: reference } : reference, knownFinishPrinters());
   const rows = state.finishPrintFavorites[printer?.deviceName] || [];
   return availablePersonalFavoritePrints(rows).map(row => ({ ...row, id: `${row.profileId}:${row.plateIndex}`, favoriteKey: `${row.profileId}:${row.plateIndex}`, name: String(row.title || t('Diseño favorito')) }));
 }
@@ -1752,8 +1759,8 @@ function openFinishPrinterFavorites() {
   if (!printers.length) return toast(t('Actualiza las impresoras.'));
   chooseFavoriteDesigns({ api, printer: printers[0], printers, onSaved: async (selected, printer) => {
     state.finishPrintFavorites[printer.deviceName] = selected;
-    state.finishPrintSources[printer.name] = 'favorites';
-    state.finishPrintStatusSelections[printer.name] = '';
+    state.finishPrintSources[printerKey(printer)] = 'favorites';
+    state.finishPrintStatusSelections[printerKey(printer)] = '';
     renderFinishPrinterStatuses();
     toast(t('Selección de diseños favoritos guardada.'));
   }});
@@ -1763,7 +1770,7 @@ async function handleFinishPrinterStatusAction(event) {
   const errorBadge = event.target.closest('[data-printer-error]');
   if (errorBadge) {
     const card = errorBadge.closest('[data-printer-name]');
-    const printer = state.finishPrintStatuses.find((item) => item.printerName === card?.dataset.printerName);
+    const printer = state.finishPrintStatuses.find((item) => printerKey(item) === card?.dataset.printerKey);
     if (printer) openPrinterErrorModal(printer);
     return;
   }
@@ -1772,9 +1779,9 @@ async function handleFinishPrinterStatusAction(event) {
     const card = printButton.closest('[data-printer-name]');
     const printerName = card?.dataset.printerName || '';
     const fileId = card?.querySelector('[data-printer-gcode]')?.value || '';
-    const printer = knownFinishPrinters().find((item) => item.name === printerName);
-    const favoriteSource = state.finishPrintSources[printerName] === 'favorites';
-    const file = (favoriteSource ? favoritePrintFilesForPrinter(printerName) : finishStatusFilesForPrinter(printerName)).find((item) => item.id === fileId);
+    const printer = knownFinishPrinters().find((item) => printerKey(item) === card?.dataset.printerKey);
+    const favoriteSource = state.finishPrintSources[card?.dataset.printerKey] === 'favorites';
+    const file = (favoriteSource ? favoritePrintFilesForPrinter(printer) : finishStatusFilesForPrinter(printerName)).find((item) => item.id === fileId);
     if (!printer || !file) return toast(t('Selecciona un archivo o diseño favorito.'));
     if (!confirm(t`¿Imprimir ${file.name} en ${printer.name}?`)) return;
     await sendSelectedFinishPrint(printer, file, printButton, { refreshStatus: true });
@@ -1816,17 +1823,16 @@ async function handleFinishPrinterStatusAction(event) {
 function handleFinishPrinterStatusChange(event) {
   const source = event.target.closest('[data-printer-source]');
   if (source) {
-    const name = source.closest('[data-printer-name]')?.dataset.printerName;
-    state.finishPrintSources[name] = source.value;
-    state.finishPrintStatusSelections[name] = '';
+    const identity = source.closest('[data-printer-name]')?.dataset.printerKey;
+    state.finishPrintSources[identity] = source.value;
+    state.finishPrintStatusSelections[identity] = '';
     renderFinishPrinterStatuses();
     return;
   }
   const select = event.target.closest('[data-printer-gcode]');
   if (!select) return;
   const card = select.closest('[data-printer-name]');
-  const printerName = card?.dataset.printerName || '';
-  state.finishPrintStatusSelections[printerName] = select.value;
+  state.finishPrintStatusSelections[card?.dataset.printerKey] = select.value;
   const button = card?.querySelector('[data-printer-print]');
   if (button) button.disabled = !select.value;
 }
@@ -1894,19 +1900,20 @@ async function sendSelectedFinishPrint(printer, file, button, { refreshStatus = 
 
 function addFinishPrinterProfile(scheduleType = 'print') {
   state.finishPrintDraftProfiles = collectFinishPrinterProfiles();
-  const printerName = fields.finishPrintSetup.querySelector('[data-finish-printer-picker]')?.value || '';
-  if (!printerName) {
+  const selectedKey = fields.finishPrintSetup.querySelector('[data-finish-printer-picker]')?.value || '';
+  const printer = knownFinishPrinters().find(item => printerKey(item) === selectedKey);
+  const printerName = printer?.name || '';
+  if (!printer) {
     toast(t('Selecciona una impresora para añadir su programación.'));
     return;
   }
-  const existing = state.finishPrintDraftProfiles.find((profile) => profile.printerName === printerName && (profile.scheduleType || 'print') === scheduleType);
+  const existing = state.finishPrintDraftProfiles.find((profile) => printerKey(profile) === printerKey(printer) && (profile.scheduleType || 'print') === scheduleType);
   if (existing) {
     const card = [...fields.finishPrintSetup.querySelectorAll('.finish-printer-profile')]
       .find((item) => item.dataset.printerProfileId === existing.id);
     card?.querySelector('.finish-gcode-search')?.focus();
     return;
   }
-  const printer = state.finishPrintDiscovery.printers.find((item) => item.name === printerName) || {};
   state.finishPrintDraftProfiles.push({
     id: `printer-${crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`,
     scheduleType,
@@ -1939,16 +1946,17 @@ function renderFinishPrinterProfiles() {
   const profiles = state.finishPrintDraftProfiles;
   const statusSection = $('#finish-printer-status-section');
   if (statusSection) statusSection.hidden = false;
-  const configuredNames = new Set(profiles.map((profile) => profile.printerName));
-  const printerNames = new Set([...state.finishPrintDiscovery.printers.map((printer) => printer.name), ...configuredNames]);
-  if (!printerNames.has(state.finishPrintPrinterPicker)) {
+  const configuredKeys = new Set(profiles.map(printerKey));
+  const printers = mergePrinterInventory([...profiles, ...knownFinishPrinters()]);
+  if (!printers.some(printer => printerKey(printer) === state.finishPrintPrinterPicker)) {
     state.finishPrintPrinterPicker = '';
   }
   const options = [
     html('<option value="">Selecciona una impresora</option>'),
-    ...[...printerNames].map((name) => {
-      const label = configuredNames.has(name) ? `${name} (programada)` : name;
-      return html`<option value="${escapeHtml(name)}" ${name === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+    ...printers.map(printer => {
+      const key = printerKey(printer), name = printer.name;
+      const label = configuredKeys.has(key) ? `${name} (programada)` : name;
+      return html`<option value="${escapeHtml(key)}" ${key === state.finishPrintPrinterPicker ? 'selected' : ''}>${escapeHtml(label)}</option>`;
     })
   ].join('');
   const schedules = profiles.length
@@ -1973,7 +1981,7 @@ function renderFinishPrinterProfiles() {
 }
 
 function finishPrinterProfileMarkup(profile) {
-  const availableFiles = profile.availableFiles?.length
+  const availableFiles = Array.isArray(profile.availableFiles)
     ? profile.availableFiles
     : profile.cloudFileRecords?.length ? profile.cloudFileRecords : profile.cloudFiles || [];
   const selectedRecords = profile.cloudFileRecords?.length ? profile.cloudFileRecords : profile.cloudFiles || [];
@@ -1991,7 +1999,7 @@ function finishPrinterProfileMarkup(profile) {
   }).map(({ file }) => file);
   const files = orderedFiles.length
     ? orderedFiles.map((file) => finishFileOptionMarkup(file, selected, quantities, profile)).join('')
-    : html('<p class="muted">No hay archivos sincronizados.</p>');
+    : html`<p class="muted">${escapeHtml(t(profile.libraryMessage || 'No hay archivos sincronizados.'))}</p>`;
   const make = profile.scheduleType === 'make' || profile.printMode === 'favorites';
   const printMode = ['quantities', 'ordered', 'random'].includes(profile.printMode) ? profile.printMode : 'random';
   const favoriteSource = make || profile.printSource === 'favorites';
@@ -2022,6 +2030,7 @@ function finishPrinterProfileMarkup(profile) {
         <label class="inline-setting-field time-control-field"><span>Impresiones por día</span><input data-finish-profile-field="dailyLimit" type="number" min="0" max="10" value="${Math.min(10, Math.max(0, Number(profile.dailyLimit) || 0))}"></label>
         <label class="inline-setting-field time-control-field"><span>Intervalo mínimo (min)</span><input data-finish-profile-field="minIntervalMinutes" type="number" min="10" value="${Math.max(10, Number(profile.minIntervalMinutes) || 10)}"></label>
       </div>
+      <p class="muted finish-print-zero-warning" role="status" ${Number(profile.dailyLimit) === 0 ? '' : 'hidden'}>Con 0 impresiones al día, esta programación no realizará envíos.</p>
     </div>
   </article>`;
 }
@@ -2042,8 +2051,8 @@ function finishFileOptionMarkup(file, selected, quantities, profile) {
 function collectFinishPrinterProfiles() {
   return $$('.finish-printer-profile').map((card) => {
     const previous = state.finishPrintDraftProfiles.find((profile) => profile.id === card.dataset.printerProfileId) || {};
-    const printerName = card.dataset.printerName || previous.printerName || '';
-    const printer = state.finishPrintDiscovery.printers.find((item) => item.name === printerName) || previous;
+    const printer = resolvePrinter(previous, knownFinishPrinters()) || printerReference(previous);
+    const printerName = printer.name || card.dataset.printerName || previous.printerName || '';
     const cloudFileRecords = Array.from(card.querySelectorAll('.finish-files-list input[data-file-name]:checked')).map((input) => ({
       id: input.dataset.fileId || '',
       name: input.dataset.fileName || '',
@@ -2093,7 +2102,7 @@ async function handleFinishPrintProfileAction(event) {
     button.disabled = false;
     if (result.cancelled) return;
     if (!result.ok) return toast(result.message || errorMessage(result.error, result));
-    state.finishPrintDiscovery.printers = result.printers || [];
+    applyPrinterInventory(result.printers || []);
     renderFinishPrinterProfiles();
     return toast(t`${result.printers.length} impresora(s) encontrada(s).`);
   }
@@ -2137,6 +2146,7 @@ async function handleFinishPrintProfileAction(event) {
         profileId: profile.id,
         printerName: profile.printerName,
         deviceName: profile.printerDeviceName,
+        deviceId: profile.printerDeviceId,
         printerInterName: profile.printerInterName,
         deviceType: profile.printerDeviceType
       }
@@ -2148,18 +2158,20 @@ async function handleFinishPrintProfileAction(event) {
     const currentProfile = state.finishPrintDraftProfiles.find((item) => item.id === id);
     if (!currentProfile) return;
     const discovered = result.files || [];
-    const discoveredIds = new Set(discovered.map((file) => file.id));
-    currentProfile.availableFiles = [
-      ...discovered,
-      ...currentProfile.cloudFileRecords.filter((file) => !discoveredIds.has(file.id))
-    ];
+    currentProfile.availableFiles = discovered;
     currentProfile.discoveryUpdatedAt = new Date().toISOString();
+    currentProfile.libraryMessage = result.message || '';
+    if (result.printer) applyPrinterInventory([result.printer]);
     renderFinishPrinterProfiles();
-    return toast(t`${result.files.length} archivo(s) G-code encontrado(s).`);
+    return toast(result.message ? t(result.message) : t`${result.files.length} archivo(s) G-code encontrado(s).`);
   }
 }
 
 function handleFinishPrintProfileChange(event) {
+  if (event.target.matches('[data-finish-profile-field="dailyLimit"]')) {
+    const warning = event.target.closest('.finish-printer-profile')?.querySelector('.finish-print-zero-warning');
+    if (warning) warning.hidden = Number(event.target.value) !== 0;
+  }
   const picker = event.target.closest('[data-finish-printer-picker]');
   if (picker) {
     state.finishPrintPrinterPicker = picker.value;
@@ -4158,6 +4170,8 @@ function labelStatus(status) {
 
 function taskLabel(taskId) {
   return ({
+    finishPrintDiscovery: t('Catálogo de impresión'),
+    crealitySession: t('Sesión de Creality Cloud'),
     creality: t('Check-in diario'),
     finishPrint: t('Enviar una impresión'),
     finishPrintStatus: t('Estado de impresoras'),

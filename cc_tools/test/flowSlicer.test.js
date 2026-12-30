@@ -13,6 +13,7 @@ import { parsePrintRecord } from '../src/finishPrintExecution.js';
 import { manualVirtualPrintConfig, applyStartedVirtualPrint } from '../src/finishPrintTask.js';
 import { activateFinishPrintProfile, normalizeFinishPrintProfiles, syncActiveFinishPrintProfile } from '../src/finishPrintProfiles.js';
 import { estimatedFinishPrintDurationMinutes } from '../src/finishPrintSchedule.js';
+import { createFlowSliceRetry } from '../src/flowSliceRetry.js';
 
 const profileId = 'a'.repeat(24), modelGroupId = 'b'.repeat(24), gcodeId = 'c'.repeat(24), printId = 'd'.repeat(24), taskId = 'e'.repeat(24), actualGcodeId = 'f'.repeat(24);
 const selection = { url: `https://www.crealitycloud.com/es/model-detail/test?profileId=${profileId}`, plateIndex: 2, layerHeight: 0.16, color: '#FFFFFF', rating: 5 };
@@ -53,6 +54,25 @@ function fixture() {
     progress: async () => ({ found: true, done: 0, valid: 10 }), sleep: async () => {}, attempts: 2 };
 }
 async function temporary(t) { const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-flow-test-')); t.after(() => fs.rm(directory, { recursive: true, force: true })); return directory; }
+
+test('an entitlement rejection retains the design and prevents repeated downloads, uploads and slicing', async t => {
+  const f = fixture(), transport = f.post;
+  f.sliceRetry = createFlowSliceRetry({ directory: await temporary(t), account: () => '42' });
+  f.post = async (endpoint, body) => endpoint.endsWith('/generalSlice')
+    ? { ok: false, reason: 'API_ERROR', code: 400006, diagnostic: { httpStatus: 200, responseCode: 400006, serverMessage: 'deducir derecho de usuario rong', requestId: 'request-48' } }
+    : transport(endpoint, body);
+  await assert.rejects(prepareFlowSlice(selection, deviceName, f), error => {
+    assert.equal(error.code, 'FLOWSLICER_ENTITLEMENT_REJECTED');
+    assert.equal(error.design.title, 'Cassette test');
+    assert.equal(error.technical.api.requestId, 'request-48');
+    assert.equal(error.diagnostic.url, selection.url);
+    return true;
+  });
+  const count = f.calls.length;
+  await assert.rejects(prepareFlowSlice(selection, deviceName, f), { code: 'FLOWSLICER_SLICE_COOLDOWN' });
+  assert.equal(f.calls.length, count);
+  assert.equal(f.starts(), 0);
+});
 
 test('FlowSlicer accepts third-party profiles independently of isAuth and still refuses denied or incompatible printing', async () => {
   const f = fixture(), original = f.responses['3mfDetail'];

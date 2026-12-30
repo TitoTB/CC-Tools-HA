@@ -98,6 +98,9 @@ export function initializeI18n(root = globalThis.document?.body) {
 }
 function applyStaticTranslations() {
   if (globalThis.document) document.documentElement.lang = language;
+  for (const link of globalThis.document?.querySelectorAll?.('a[data-href-en][data-href-es]') || []) {
+    link.setAttribute('href', link.getAttribute(language === 'en' ? 'data-href-en' : 'data-href-es'));
+  }
   for (const binding of bindings) {
     const { node, attr } = binding;
     if (!node.isConnected) continue;

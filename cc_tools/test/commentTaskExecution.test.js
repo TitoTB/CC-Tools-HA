@@ -34,6 +34,22 @@ async function setup(t, respond, index) {
 }
 const config = { timezone: 'Europe/Madrid', textDailyLimit: 1, imageDailyLimit: 0, comments: [{ id: 'template', text: 'Comentario de prueba', enabled: true }] };
 
+test('#50: a remotely completed reward synchronizes progress without publishing or claiming new points', async t => {
+  const h = await setup(t, endpoint => {
+    if(endpoint.endsWith('taskResponse')) return {code:0,result:{list:[{taskId:'text',taskName:'Comment on models',doneTimes:1,validTimes:1}]}};
+    assert.fail(endpoint);
+  }, 5);
+  const result = await runModelComment(config, {ownUserId:'42',commentKind:'text'});
+  assert.equal(result.skipped,true);
+  assert.equal(result.details.actionExecuted,false);
+  assert.equal(result.details.rewardVerification.status,'already_completed');
+  assert.equal(result.details.commentKind,'text');
+  assert.equal(result.details.accountId,'42');
+  assert.match(result.message,/no se publicó otro comentario/);
+  assert.equal(h.calls.some(endpoint=>endpoint.endsWith('postComment')),false);
+  assert.equal(result.details.acted.length,0);
+});
+
 test('el flujo API confirma publicación y recompensa, conservando el identificador para reinicios', async t => {
   let published = false;
   const h = await setup(t, endpoint => {

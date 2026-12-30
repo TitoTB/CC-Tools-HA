@@ -1,5 +1,7 @@
 import { withAutomationBrowser } from './browserManager.js';
 import { apiPost } from './apiSession.js';
+import { resolvePrinter } from '../public/assets/printerIdentity.js';
+import { summarizeApiResponse } from './apiDiagnostics.js';
 
 export const WORKBENCH_URL = 'https://www.crealitycloud.com/en/workbench-beta/?type=1';
 const DEVICE_GROUPS_PATH = '/api/rest/print/cluster/devices/getDeviceGroups';
@@ -65,76 +67,35 @@ async function printersFromResponses(response, groupsResponse) {
   ]);
 }
 
-export async function discoverGcodeFiles(printer = {}) {
-  const requestedPrinter = String(printer.name || '').trim();
-  if (!requestedPrinter) throw discoveryError('FINISH_PRINT_PRINTER_REQUIRED', 'Selecciona una impresora.');
-
-  let discoveredPrinter;
-  if (!printer.deviceName) {
-    const response = await apiPost(LIMIT_DEVICE_LIST_PATH, {});
-    if (response.ok) {
-      const matches = parsePrinterResponse({ code: 0, result: response.result })
-        .filter((item) => item.name === requestedPrinter);
-      if (matches.length === 1) [discoveredPrinter] = matches;
-    }
+export async function inspectPrinterGcodeLibrary(printer = {}, { post = apiPost } = {}) {
+  const inventory = await post(LIMIT_DEVICE_LIST_PATH, {});
+  if (!inventory.ok || !Array.isArray(inventory.result?.limitList)) {
+    throw Object.assign(discoveryError('FINISH_PRINT_PRINTER_QUERY_UNAVAILABLE', 'No se pudo consultar la lista de impresoras. Inténtalo de nuevo.'), { technical: { stage: 'printer-inventory', api: summarizeApiResponse(inventory, LIMIT_DEVICE_LIST_PATH) } });
   }
-
-  const deviceName = printer.deviceName || discoveredPrinter?.deviceName;
-  const library = deviceName ? await apiGcodeLibrary() : null;
-  if (library) {
-    const compatible = [];
-    let complete = true;
-    for (const file of library) {
-      const check = await apiPost('/api/rest/print/cluster/devices/checkGcodePrintDevice', { dn: deviceName, selectedGcodeId: file.id });
-      if (!check.ok) { complete = false; break; }
-      if (Number(check.result?.printable) === 1) compatible.push(file);
+  const devices = parsePrinterResponse({ code: 0, result: inventory.result });
+  const selected = resolvePrinter(printer, devices);
+  if (!selected?.deviceName) throw Object.assign(discoveryError('FINISH_PRINT_PRINTER_NOT_FOUND', 'No se encontró la impresora configurada. Actualiza las impresoras o vuelve a seleccionarla.'), { technical: { stage: 'printer-resolution', knownPrinterCount: devices.length } });
+  let libraryFailure;
+  const library = await apiGcodeLibrary(post, response => { libraryFailure = response; });
+  if (library === null) throw Object.assign(discoveryError('FINISH_PRINT_LIBRARY_QUERY_UNAVAILABLE', 'No se pudo consultar la biblioteca G-code. Inténtalo de nuevo.'), { technical: { stage: 'gcode-library', api: summarizeApiResponse(libraryFailure, GCODE_OWNER_LIST_PATH) } });
+  const files = [];
+  for (const file of library) {
+    const response = await post('/api/rest/print/cluster/devices/checkGcodePrintDevice', { dn: selected.deviceName, selectedGcodeId: file.id });
+    const printable = response.result?.printable;
+    if (!response.ok || printable === null || printable === undefined || ![0, 1].includes(Number(printable))) {
+      throw Object.assign(discoveryError('FINISH_PRINT_COMPATIBILITY_UNAVAILABLE', 'No se pudo comprobar la compatibilidad de los archivos. Inténtalo de nuevo.'), { technical: { stage: 'gcode-compatibility', fileId: file.id, api: summarizeApiResponse(response, '/api/rest/print/cluster/devices/checkGcodePrintDevice') } });
     }
-    if (complete) return compatible;
+    if (Number(printable) === 1) files.push(file);
   }
+  const state = !library.length ? 'empty-library' : !files.length ? 'no-compatible-files' : 'ready';
+  return { files, printer: selected, libraryCount: library.length, compatibleCount: files.length, incompatibleCount: library.length - files.length, state,
+    message: state === 'empty-library' ? 'No hay archivos G-code en tu biblioteca.'
+      : state === 'no-compatible-files' ? `Se encontraron ${library.length} archivos, pero ninguno es compatible con esta impresora.` : '' };
+}
 
-  const printerInterName = String(printer.printerInterName || discoveredPrinter?.printerInterName || '').trim();
-  const rawDeviceType = printer.deviceType ?? discoveredPrinter?.deviceType;
-  const deviceType = Number(rawDeviceType);
-  if (!printerInterName || rawDeviceType == null || rawDeviceType === '' || !Number.isFinite(deviceType)) {
-    throw discoveryError(
-      'FINISH_PRINT_PRINTER_METADATA_REQUIRED',
-      'Actualiza las impresoras e inténtalo de nuevo.'
-    );
-  }
-
-  return withAutomationBrowser({}, async (context) => {
-    const page = context.pages()[0] || await context.newPage();
-    const authenticationHeadersPromise = waitForAuthenticationHeaders(page);
-    await page.goto(WORKBENCH_URL, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1500);
-    ensureWorkbenchSession(page, await collectSurfaceText(page));
-    const authenticationHeaders = await authenticationHeadersPromise;
-    if (!authenticationHeaders) {
-      const error = discoveryError(
-        'FINISH_PRINT_AUTH_REQUEST_NOT_OBSERVED',
-        'Creality Cloud no realizó la consulta autenticada del Banco de trabajo.'
-      );
-      error.silentRetry = true;
-      throw error;
-    }
-
-    const result = await requestGcodeFiles(
-      page,
-      buildGcodeQueryPayload({ printerInterName, deviceType }),
-      authenticationHeaders
-    );
-    const responses = [result, ...await requestRemainingGcodeFiles(
-      page,
-      result,
-      printerInterName,
-      authenticationHeaders
-    )];
-    const files = parseGcodeRecords(responses);
-    if (!files.length) {
-      throw discoveryError('FINISH_PRINT_GCODES_NOT_FOUND', 'No se encontraron archivos G-code compatibles en Cargas.');
-    }
-    return files;
-  });
+export async function discoverGcodeFiles(printer = {}, { post = apiPost, detailed = false } = {}) {
+  const result = await inspectPrinterGcodeLibrary(printer, { post });
+  return detailed ? result : result.files;
 }
 
 export async function discoverGcodeLibrary() {
@@ -179,11 +140,11 @@ export async function discoverGcodeLibrary() {
   });
 }
 
-async function apiGcodeLibrary() {
+async function apiGcodeLibrary(post = apiPost, onFailure = () => {}) {
   const payloads = [];
   for (let page = 1; page <= MAX_GCODE_PAGES; page++) {
-    const response = await apiPost(GCODE_OWNER_LIST_PATH, buildGcodeLibraryPayload(page));
-    if (!response.ok || !Array.isArray(response.result?.list)) return null;
+    const response = await post(GCODE_OWNER_LIST_PATH, buildGcodeLibraryPayload(page));
+    if (!response.ok || !Array.isArray(response.result?.list)) { onFailure(response); return null; }
     payloads.push({ code: 0, result: response.result });
     const count = Number(response.result.count);
     if (response.result.list.length < GCODE_LIBRARY_PAGE_SIZE || (Number.isFinite(count) && page * GCODE_LIBRARY_PAGE_SIZE >= count)) return parseGcodeRecords(payloads);

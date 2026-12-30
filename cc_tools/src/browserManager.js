@@ -9,6 +9,7 @@ import { isNavigationTimeout, navigateToCrealityPage } from './crealityNavigatio
 import { confirmAuthenticatedSession } from './sessionMonitor.js';
 import { rememberApiSession, clearApiSession, apiPost } from './apiSession.js';
 import { captureRememberedApiAccount, recoverApiSession } from './apiSessionRecovery.js';
+import { captureSessionProfileResponse } from './sessionProfileResponse.js';
 
 const PROFILE_LOCK_FILES = ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lock'];
 const SESSION_CHECK_URL = 'https://www.crealitycloud.com/es/workbench-beta/?type=1';
@@ -38,7 +39,7 @@ export async function withAutomationBrowser(options, callback) {
     activeBrowserVersion = activeContext.browser()?.version() || '';
     watchContext(activeContext);
     const sessionCheck = await assertAuthenticatedSession(activeContext);
-    if (!sessionCheck.allowTask) throw sessionCheckUnavailableError(new Error('La comprobación del perfil no confirmó una sesión autenticada.'));
+    if (!sessionCheck.allowTask) throw sessionCheckUnavailableError(Object.assign(new Error('La comprobación del perfil no confirmó una sesión autenticada.'), { technical: sessionCheck.technical }));
     if (sessionCheck.confirmAuthenticated) await confirmAuthenticatedSession();
     return await callback(activeContext);
   } catch (error) {
@@ -508,17 +509,13 @@ async function captureApiAccountFromBrowser(context, requestHeaders = {}) {
 async function assertAuthenticatedSession(context, preferredPage = null) {
   const page = preferredPage || context.pages()[0] || await context.newPage();
   const observer = observeCrealityPage(page, 'session-check');
-  const profileResponsePromise = page.waitForResponse(
-    (response) => response.url().includes(SESSION_PROFILE_API_PATH),
-    { timeout: 6000 }
-  ).catch(() => null);
+  const profileResponses = captureSessionProfileResponse(page, { endpoint: SESSION_PROFILE_API_PATH });
   try {
     await navigateToCrealityPage(page, SESSION_CHECK_URL, {
       timeout: 30000,
       attempts: 2
     });
     await page.waitForTimeout(750);
-    const profileResponse = await profileResponsePromise;
     const diagnostic = await inspectCrealityPageWithChallengeRecovery(page, observer, {
       challengeTargetUrl: SESSION_CHECK_URL,
       challengeTimeout: 60_000
@@ -530,6 +527,7 @@ async function assertAuthenticatedSession(context, preferredPage = null) {
       error.diagnostic = diagnostic;
       throw error;
     }
+    const profileResponse = await profileResponses.wait();
     let profileState = 'unknown';
     let userId = '';
     if (profileResponse) {
@@ -560,7 +558,7 @@ async function assertAuthenticatedSession(context, preferredPage = null) {
         throw error;
       }
     }
-    return { ...sessionCheckOutcome(profileState), userId };
+    return { ...sessionCheckOutcome(profileState), userId, technical: profileResponses.diagnostic() };
   } catch (error) {
     const diagnostic = await inspectCrealityPage(page, observer).catch(() => null);
     if (diagnostic && ['LOGIN_REQUIRED', 'SECURITY_CHALLENGE'].includes(diagnostic.code)) {
@@ -575,6 +573,7 @@ async function assertAuthenticatedSession(context, preferredPage = null) {
     }
     throw error;
   } finally {
+    profileResponses.stop();
     observer.stop();
   }
 }
@@ -701,6 +700,7 @@ function profileSessionTechnical(payload, httpStatus) {
 export function sessionCheckUnavailableError(error, currentUrl = '') {
   const technical = [
     error?.message || String(error),
+    error?.technical ? JSON.stringify(error.technical) : '',
     `Página final: ${currentUrl || 'desconocida'}.`,
     'La sesión no se ha considerado cerrada porque Creality Cloud no llegó a responder.'
   ].join(' ');

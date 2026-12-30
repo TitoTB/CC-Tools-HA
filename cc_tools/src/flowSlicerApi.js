@@ -7,6 +7,7 @@ import { prepareFlow3mf } from './flowSlicer3mf.js';
 import { flowExecution, flowError, normalizeFlowSelection, flowFile } from './flowSlicerSelection.js';
 import { resolveFlowPrinter } from './flowSlicerPrinter.js';
 import { parsePrintRecord } from './finishPrintExecution.js';
+import { flowSliceRetry } from './flowSliceRetry.js';
 import { readPrintIntent, writePrintIntent, removePrintIntent, withPrintIntentLock, printIntentsDirectory, recoveredPrintResult } from './apiPrintIntents.js';
 
 const webPost = (endpoint, body, options = {}) => apiPost(endpoint, body, { ...options, web: true });
@@ -87,7 +88,8 @@ async function upload(bytes, post, fetcher) {
   return key;
 }
 
-export async function prepareFlowSlice(value, deviceName, { post = webPost, fetcher = fetch, sleep = pause, prepare = prepareFlow3mf, attempts = 90 } = {}) {
+export async function prepareFlowSlice(value, deviceName, { post = webPost, fetcher = fetch, sleep = pause, prepare = prepareFlow3mf, attempts = 90, sliceRetry = flowSliceRetry } = {}) {
+  await sliceRetry.assertAvailable();
   const selection = normalizeFlowSelection(value), profile = await inspectFlowProfile(selection, deviceName, { post });
   const config = await read(post, '/api/cxy/v2/slice/profile/official/printer/defaultConfig', { printerInternalName: 'F001' });
   const original = await read(post, '/api/cxy/v3/model/3mfDownload', { id: selection.profileId, clientPlatform: 'web', clientDeviceModel: 'CC Tools', clientDeviceModelName: 'Linux', clientMemoryMB: 8192 });
@@ -107,7 +109,21 @@ export async function prepareFlowSlice(value, deviceName, { post = webPost, fetc
   const plate = profile.plates.find(p => p.index === selection.plateIndex);
   const userPrintParam = { bedType: prepared.bedType, copyNum: 1, colorFilaments: [{ index: 1, type: 'PLA', name: 'Hyper PLA', color: selection.color + 'FF' }], disabledObjectIds: [], isMirror: false, feedType: 'spool', plateIndex: 1 };
   const body = { deviceName, fileKey, fileType: 0, modelGroupId: profile.modelGroupId, modelGroupName: profile.title, isSpeedUp: true, name: `cc-tools-${crypto.randomUUID()}`, printerInternalName: 'F001', printerName: 'Creality Ender-3 V3', thumbnail: plate.thumbnail, support3mf: 0, nozzleDiameters: '0.4', userPrintParam, extraSliceParam: JSON.stringify(prepared.extraSliceParam), originModel3mfId: selection.profileId, processPreset: { fileName: prepared.processName }, enableAlgorithm: false };
-  const sliced = await read(post, '/api/cxy/v3/model/generalSlice', body);
+  let sliced;
+  try {
+    const response = await sliceRetry.submit(post, body);
+    if (!response.ok) {
+      const error = flowError(response.reason === 'LOGIN_REQUIRED' ? 'LOGIN_REQUIRED' : 'FLOWSLICER_API_UNAVAILABLE', 'No se pudo completar la consulta de FlowSlicer.');
+      error.technical = JSON.stringify({ endpoint: '/api/cxy/v3/model/generalSlice', api: response.diagnostic || { reason: response.reason, code: response.code } });
+      throw error;
+    }
+    sliced = response.result;
+  } catch (error) {
+    error.design = { id: profile.modelGroupId, title: profile.title, url: selection.url };
+    error.execution = flowExecution;
+    if (error.diagnostic) error.diagnostic.url = selection.url;
+    throw error;
+  }
   if (!id(sliced?.id)) throw flowError('FLOWSLICER_SLICE_UNCONFIRMED', 'No se recibió el identificador del laminado. No se envió una impresión.');
   for (let n = 0; n < attempts; n++) {
     const detail = (await read(post, '/api/cxy/v3/model/generalSliceDetail', { id: sliced.id })).detail;
