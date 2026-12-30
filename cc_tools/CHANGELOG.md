@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.71
+
+- Corrige la planificación diaria de Made to Shine: muestra la ejecución completada de hoy, excluye la próxima ejecución de mañana y aplica el acento rojo del evento. Las consultas de estado y los intentos incompletos no cuentan como ejecución completada.
+- Compacta la tabla de Diseños: trunca los nombres largos de diseños y categorías con puntos suspensivos y conserva el texto completo al pasar el cursor. Reduce el ancho de la columna Categoría.
+- La columna Valoración muestra únicamente una estrella con puntas redondeadas, sin la puntuación visible. Conserva la puntuación confirmada en el tooltip y la etiqueta accesible.
+
 ## 1.0.70
 
 - Corrige la solicitud forzada de aceleración de FlowSlicer (#48): utiliza el modo normal (`isSpeedUp: false`) tanto al laminar como al enviar la impresión. Mantiene los ajustes de la pieza, la verificación del G-code y las protecciones contra envíos duplicados.

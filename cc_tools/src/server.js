@@ -1794,9 +1794,8 @@ function buildSchedulePreview(config, runs = []) {
 
   addSingleScheduleItem(items, config.tasks.modelLikes, 'modelLikes', 'Dar me gusta', runs, countActedDesigns);
   addSingleScheduleItem(items, config.tasks.modelCollections, 'modelCollections', 'Añadir a la colección', runs, countActedDesigns);
-  const shine = config.tasks.madeToShine;
-  if (shine?.enabled && shine.nextRunAt) items.push({ taskId: 'madeToShine', label: 'Made to Shine',
-    detail: 'Votos y sorteo · ronda UTC+8', runAt: shine.nextRunAt, status: 'pending' });
+  addSingleScheduleItem(items, config.tasks.madeToShine, 'madeToShine', 'Made to Shine', runs,
+    (run) => run.status === 'success' && !run.details?.inspect && run.details?.complete !== false ? 1 : 0);
   return applyPreviewAutomationGap(items
     .filter((item) => item.runAt)
     .sort((left, right) => new Date(left.runAt).getTime() - new Date(right.runAt).getTime()));

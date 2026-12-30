@@ -3774,7 +3774,7 @@ function renderDesigns() {
     row.classList.toggle('is-favorite-author', designBelongsToFavoriteAuthor(design));
     row.innerHTML = html`
       <td>${formatShortDate(design.updatedAt || design.downloadedAt)}</td>
-      <td><a href="${escapeHtml(design.url)}" target="_blank" rel="noreferrer">${escapeHtml(design.title || t('Diseño sin título'))}</a></td>
+      <td><a class="design-title" href="${escapeHtml(design.url)}" title="${escapeHtml(design.title || t('Diseño sin título'))}" target="_blank" rel="noreferrer">${escapeHtml(design.title || t('Diseño sin título'))}</a></td>
       <td>${designAuthorCell(design)}</td>
       <td>${designCategoryCell(design)}</td>
       <td>${statusIcon('heart', design.likeCompleted, design.likeActionState, design.id, 'like')}</td>
@@ -4245,7 +4245,7 @@ function makeRatingStatusIcon(design) {
   const score = Number(design.makeScore);
   const label = completed ? (Number.isInteger(score) && score >= 1 && score <= 5 ? `${score}/5` : t('Sí')) : '—';
   const title = completed ? t`Valoración Make confirmada: ${label}. La acreditación de puntos se comprueba por separado.` : t('Sin valoración Make confirmada');
-  return html`<span class="design-make-rating ${completed ? 'is-done' : ''}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z"/></svg>${label}</span>`;
+  return html`<span class="design-make-rating ${completed ? 'is-done' : ''}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z"/></svg></span>`;
 }
 
 function commentStatusIcon(completed) {
