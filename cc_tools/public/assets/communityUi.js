@@ -36,7 +36,7 @@ export function communityMessage(community = {}) {
   }
   if (community.status === 'blocked') return community.lastError || t('Confirma tu sesión de Creality Cloud para compartir tu perfil.');
   if (community.status === 'error') return community.lastError || t('No se pudo sincronizar con la web comunitaria. Se volverá a intentar automáticamente.');
-  return community.enabled ? t('Estás ganando puntos extra gracias a la comunidad!') : '';
+  return '';
 }
 
 export function communityCard(config = {}) {

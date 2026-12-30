@@ -192,6 +192,8 @@ test('cloud slice uploads adapted bytes, verifies G-code, and never starts a pri
   const f = fixture(); const prepared = await prepareFlowSlice(selection, deviceName, f);
   assert.equal(prepared.selection.printTime, 1317.249); assert.equal(prepared.body.userPrintParam.plateIndex, 1);
   assert.equal(prepared.body.originModel3mfId, profileId); assert.equal(f.starts(), 0);
+  assert.equal(prepared.body.isSpeedUp, false);
+  assert.equal(f.calls.find(call => call.endpoint.endsWith('/generalSlice')).body.isSpeedUp, false);
 });
 
 test('failed or timed-out slice cannot send a print', async () => {
@@ -208,6 +210,8 @@ test('accepted FlowSlicer print tracks the actual generated G-code and avoids du
   assert.equal(result.printId, printId); assert.equal(result.file.id, actualGcodeId); assert.equal(result.execution.label, 'API · FlowSlicer');
   const second = await startFlowPrint(selection, deviceName, f);
   assert.equal(second.recoveredSubmission, true); assert.equal(f.starts(), 1);
+  assert.equal(f.calls.find(call => call.endpoint.endsWith('/generalSlice')).body.isSpeedUp, false);
+  assert.equal(f.calls.find(call => call.endpoint.endsWith('/createConvenientPrint')).body.isSpeedUp, false);
   const task = {}; applyStartedVirtualPrint(task, { details: { ...result, deviceName } });
   assert.equal(task.pendingVerification.flowSlicer.profileId, profileId);
   assert.equal(task.pendingVerification.file.id, actualGcodeId);

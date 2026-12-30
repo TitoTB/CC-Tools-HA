@@ -350,7 +350,6 @@ export const english = {
   "Estado del índice": "Index status",
   "Estado interno: {0} ({1})": "Internal state: {0} ({1})",
   "Estado sin confirmar": "Unconfirmed status",
-  "Estás ganando puntos extra gracias a la comunidad!": "You're earning extra points thanks to the community!",
   "Este diseño ha recibido {0} boost{1}": "This design has received {0} boost{1}",
   "Este diseño todavía no ha recibido ningún boost": "This design has not received any boosts yet",
   "Este pedido no se puede archivar todavía.": "This order cannot be archived yet.",

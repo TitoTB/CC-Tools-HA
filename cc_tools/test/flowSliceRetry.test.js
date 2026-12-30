@@ -19,6 +19,20 @@ async function fixture(t) {
     reject: async () => { calls++; return rejected; }, accept: async () => { calls++; return { ok: true, result: { id: 'a'.repeat(24) } }; } };
 }
 
+test('normal mode ignores a legacy accelerated cooldown and records its own deadline if the server still rejects it', async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.directory,'flowslicer-retry.json'), JSON.stringify({version:1,accounts:{'42':{failures:4,retryAt:Date.parse('2026-12-30T18:00:00Z')}}}));
+  await f.service.assertAvailable();
+  const accelerated = createFlowSliceRetry({directory:f.directory,account:()=> '42',now:()=>Date.parse('2026-12-30T12:00:00Z'),isSpeedUp:true});
+  await assert.rejects(accelerated.assertAvailable(), {code:'FLOWSLICER_SLICE_COOLDOWN'});
+  await assert.rejects(f.service.submit(async (_path,body) => {
+    assert.equal(body.isSpeedUp,false);return rejected;
+  },{}), error => error.code==='FLOWSLICER_ENTITLEMENT_REJECTED' && error.technical.failureCount===1);
+  const stored = JSON.parse(await fs.readFile(path.join(f.directory,'flowslicer-retry.json'),'utf8'));
+  assert.equal(stored.accounts['42'].isSpeedUp,false);
+  await assert.rejects(f.restart().assertAvailable(), {code:'FLOWSLICER_SLICE_COOLDOWN'});
+});
+
 test('400006 has an explicit non-quota-assuming diagnostic and a one-hour persisted account deadline', async t => {
   const f = await fixture(t);
   await assert.rejects(f.service.submit(f.reject, { fileKey: 'private-test-file' }), error => {
