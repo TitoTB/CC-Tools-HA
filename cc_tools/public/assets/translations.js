@@ -18,7 +18,6 @@ export const english = {
   "Permitir seguimiento automático en Creality Cloud": "Allow automatic following on Creality Cloud",
   "Seguirás a todos los miembros de la comunidad (y ellos a ti), aumentado la visibilidad de tus diseños.": "You will follow all community members (and they will follow you), increasing the visibility of your designs.",
   "Seguir a otros miembros (y ellos a mi)": "Follow other members (and they follow me)",
-  "Seguimiento automático activado. Los perfiles se comprobarán en segundo plano.": "Automatic following is enabled. Profiles will be checked in the background.",
   "El seguimiento automático no está disponible. Se reintentará más tarde.": "Automatic following is unavailable. It will be retried later.",
   "No se pudo leer el seguimiento automático. No se realizará ningún seguimiento.": "Automatic following data could not be read. No profiles will be followed.",
   "Selecciona si quieres activar el seguimiento automático.": "Choose whether to enable automatic following.",

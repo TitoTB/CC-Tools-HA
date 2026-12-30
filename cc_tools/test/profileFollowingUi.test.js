@@ -47,7 +47,8 @@ test('following control requires an explicit action, preserves confirmed server 
     assert.equal(refreshes, 1);
     assert.equal(toggle.checked, true);
     assert.equal(communityToggle.checked, true);
-    assert.match(message.textContent, /enabled/);
+    assert.equal(message.textContent, '');
+    assert.equal(communityMessage.textContent, '');
     allowed = false; toggle.checked = false; await toggle.change();
     assert.equal(toggle.checked, true);
     assert.equal(toggle.disabled, false);

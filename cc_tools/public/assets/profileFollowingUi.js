@@ -10,9 +10,7 @@ export function createProfileFollowingUi({ getConfig, api, refresh, notify }) {
       toggle.checked = state.enabled === true;
       toggle.disabled = busy;
     }
-    const text = t(error || (busy ? 'Guardando…' : state.lastError || (state.enabled
-      ? 'Seguimiento automático activado. Los perfiles se comprobarán en segundo plano.'
-      : '')));
+    const text = t(error || (busy ? 'Guardando…' : state.lastError || ''));
     for (const message of messages) message.textContent = text;
   }
   for (const toggle of toggles) toggle.addEventListener('change', async () => {
