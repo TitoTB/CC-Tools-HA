@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.69
+
+- Elimina el mensaje «Seguimiento automático activado. Los perfiles se comprobarán en segundo plano.» del popup Únete a la comunidad y de Ajustes > Sesión > Seguimiento de perfiles, en ambos idiomas. Conserva los avisos de guardado y error.
+
 ## 1.0.68
 
 - Incorpora seguimiento API-first de perfiles, desactivado por defecto y con autorización explícita para la cuenta conectada. Permite seguir a Aguacatec y, al compartir el perfil, a los miembros actuales y nuevos de la comunidad; comprueba las relaciones existentes, evita seguirse a sí mismo y revalida la cuenta antes de cada acción. Desactivar la opción no deja de seguir a nadie.
