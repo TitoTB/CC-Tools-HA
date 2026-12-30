@@ -4053,18 +4053,18 @@ textarea {
 
 .designs-table th:nth-child(2),
 .designs-table td:nth-child(2) {
-  width: 52%;
+  width: 36%;
 }
 
 .designs-table th:nth-child(3),
 .designs-table td:nth-child(3) {
-  width: 24%;
+  width: auto;
   text-align: center;
 }
 
 .designs-table th:nth-child(4),
 .designs-table td:nth-child(4) {
-  width: 24%;
+  width: 1%;
   text-align: center;
 }
 
@@ -4093,18 +4093,23 @@ textarea {
 .designs-table th:nth-child(9) .design-sort-button { justify-content: center; width: 100%; }
 .design-make-rating { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .design-make-rating.is-done { color: var(--accent); }
-.design-make-rating svg { width: 16px; height: 16px; fill: currentColor; }
+.design-make-rating svg { width: 16px; height: 16px; fill: currentColor; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .design-author-missing {
   color: var(--muted);
 }
 
+.design-title,
 .design-category {
   display: inline-block;
-  max-width: 180px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.design-title {
+  max-width: 260px;
 }
 
 .design-category-missing {
@@ -4359,6 +4364,10 @@ textarea {
 
 .schedule-modelLikes {
   border-right-color: #f59e0b;
+}
+
+.schedule-madeToShine {
+  border-right-color: #ef4359;
 }
 
 .schedule-item div,
