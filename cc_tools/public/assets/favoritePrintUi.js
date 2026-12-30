@@ -61,6 +61,13 @@ export function chooseFavoriteDesigns({ api, printer, printers = [], onSaved }) 
       const result = await api('/api/tasks/finish-print/favorites', { method: 'POST', body: { deviceName: printer.deviceName || printer.printerDeviceName, page: next, sort, direction } });
       if (closed) return;
       if (!result.ok) throw Object.assign(new Error(result.message || t('No se pudo consultar el catálogo de favoritos.')), { code: result.error });
+      if (result.printer?.name) {
+        printer.name = result.printer.name;
+        $('[data-printer]').textContent = printer.name;
+        for (const option of overlay.querySelectorAll('[data-catalog-printer] option')) {
+          if (printers[Number(option.value)]?.deviceName === printer.deviceName) option.textContent = printer.name;
+        }
+      }
       if (!initialized) { selected = new Map((result.selected || []).map(row => [key(row), row])); initialized = true; }
       currentRows = result.rows || []; page = result.page; total = result.totalPages;
       empty = currentRows.length === 0;

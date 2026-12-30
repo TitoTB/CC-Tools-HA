@@ -29,7 +29,9 @@ El corazón de la cabecera abre **Únete a la comunidad**. Activar **Compartir m
 
 La tarjeta Comunidad de Favoritos agrupa los perfiles, evita duplicados y actualiza el directorio diariamente, de forma escalonada. Las estadísticas incluyen tu propio perfil, mientras que las actividades lo excluyen. La baja local es inmediata; los demás miembros reciben las actualizaciones al sincronizar. Las inscripciones caducan tras 30 días sin renovación. No se envían a WordPress cookies, contraseñas ni tokens de Creality.
 
-La primera consulta se programa dentro de las siguientes 24 horas. Los autores nuevos entran directamente en la cola de indexación, que procesa uno cada vez. **Actualizar comunidad**, en el popup del corazón, permite consultar el directorio manualmente sin darse de baja; los catálogos se actualizan en segundo plano.
+La primera consulta se programa dentro de las siguientes 24 horas. Los autores nuevos entran directamente en la cola de indexación, que procesa uno cada vez. El directorio y los catálogos se actualizan en segundo plano.
+
+Desde **1.0.68**, puedes autorizar el **seguimiento automático de perfiles** en **Ajustes > Sesión > Seguimiento de perfiles** o mediante el segundo interruptor del popup de comunidad. La opción viene desactivada y requiere confirmar la cuenta conectada. Al activarla, CC Tools sigue a Aguacatec y, si compartes tu perfil, a los miembros actuales y nuevos de la comunidad. Comprueba primero si ya los sigues y excluye tu propia cuenta. La preferencia queda vinculada a esa cuenta; cambiar de cuenta requiere una nueva autorización. Desactivar la opción detiene las acciones futuras, pero no deja de seguir a nadie.
 
 El [plugin WordPress CC Tools](wordpress/cc-tools/README.md), cuyo ZIP se adjunta a la release, permite administrar altas, bajas y bloqueos sin crear usuarios WordPress. La inscripción inicial confía en la identidad comunicada por el cliente; la verificación independiente de propiedad frente a clientes modificados no forma parte de esta versión.
 

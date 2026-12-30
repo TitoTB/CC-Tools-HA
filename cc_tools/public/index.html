@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CC Tools</title>
     <link rel="icon" type="image/png" href="/assets/app-icon.png">
-    <link rel="stylesheet" href="/assets/styles.css?v=1.0.67">
+    <link rel="stylesheet" href="/assets/styles.css?v=1.0.68">
   </head>
   <body>
     <header class="topbar">
@@ -325,6 +325,16 @@
               </div>
               <p class="muted session-language-note">El idioma automático utiliza la preferencia del navegador. La selección se guarda automáticamente.</p>
               <div class="session-divider"></div>
+              <h3>Seguimiento de perfiles</h3>
+              <label class="check-option session-auto-login-option session-profile-following-option" for="profile-following-enabled">
+                <input id="profile-following-enabled" type="checkbox">
+                <span>
+                  <strong>Permitir seguimiento automático en Creality Cloud</strong>
+                  <small>Seguirás a todos los miembros de la comunidad (y ellos a ti), aumentado la visibilidad de tus diseños.</small>
+                </span>
+              </label>
+              <p id="profile-following-status" class="muted session-profile-following-status" role="status" aria-live="polite"></p>
+              <div class="session-divider"></div>
               <div class="panel-heading compact-heading">
                 <div>
                   <p class="eyebrow">Planificación</p>
@@ -491,7 +501,7 @@
                   <h2>Disclaimer</h2>
                 </div>
               </div>
-              <p class="disclaimer-copy"><b>CC Tools no es una aplicación oficial</b> y no está de ninguna manera afiliada con Creality o Creality Cloud. Se trata de una iniciativa desarrollada por la <a href="https://t.me/aguacatec_es/13374" target="_blank" rel="noreferrer"><b>comunidad de Aguacatec</b></a>, con el objetivo de mejorar la experiencia de la impresión 3D, e integrarla en nuestro sistema domótico de automatización.<br><br>El objetivo no es, en ningún caso, violar o evadir las reglas de Creality Cloud. <b>Utiliza la herramienta bajo tu responsabilidad</b>, cumpliendo siempre las normas establecidas por la plataforma.<br><br>Si quieres reportar algún fallo o hacer alguna sugerencia, puedes unirte a <a href="https://t.me/aguacatec_es/13374" target="_blank" rel="noreferrer"><b>nuestra comunidad de Telegram</b></a>.</p>
+              <p class="disclaimer-copy"><b>CC Tools no es una aplicación oficial</b> y no está de ninguna manera afiliada con Creality o Creality Cloud. Se trata de una iniciativa desarrollada por la <a href="https://t.me/aguacatec_es/13374" data-href-es="https://t.me/aguacatec_es/13374" data-href-en="https://t.me/aguacatec_en/41" target="_blank" rel="noreferrer"><b>comunidad de Aguacatec</b></a>, con el objetivo de mejorar la experiencia de la impresión 3D, e integrarla en nuestro sistema domótico de automatización.<br><br>El objetivo no es, en ningún caso, violar o evadir las reglas de Creality Cloud. <b>Utiliza la herramienta bajo tu responsabilidad</b>, cumpliendo siempre las normas establecidas por la plataforma.<br><br>Si quieres reportar algún fallo o hacer alguna sugerencia, puedes unirte a <a href="https://t.me/aguacatec_es/13374" data-href-es="https://t.me/aguacatec_es/13374" data-href-en="https://t.me/aguacatec_en/41" target="_blank" rel="noreferrer"><b>nuestra comunidad de Telegram</b></a>.</p>
             </section>
 
           </div>
@@ -1092,15 +1102,16 @@
     </div>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="/assets/app.js?v=1.0.67" type="module"></script>
+    <script src="/assets/app.js?v=1.0.68" type="module"></script>
     <div id="community-modal" class="modal" hidden>
       <div id="community-confetti" class="wizard-confetti" aria-hidden="true"></div>
       <section class="modal-card community-modal-card" role="dialog" aria-modal="true" aria-labelledby="community-title" aria-describedby="community-description">
         <div class="panel-heading"><div><p class="eyebrow">Creality Cloud</p><h2 id="community-title">Únete a la comunidad!</h2></div><button id="community-close" class="icon-button" type="button" aria-label="Cerrar comunidad">×</button></div>
-        <p id="community-description" class="muted">Añade tu perfil al listado comunitario para ganar más puntos, y ayuda a los demás miembros a conseguir su objetivo! Solo tienes que activar la siguiente casilla!</p>
+        <p id="community-description" class="muted">Añade tu perfil al listado comunitario para ganar más puntos, y ayuda a los demás miembros a conseguir su objetivo! Solo tienes que activar las siguientes casillas!</p>
         <div class="community-share-row"><label for="community-enabled">Compartir mi perfil</label><label class="switch"><input id="community-enabled" type="checkbox"><span></span></label></div>
+        <div class="community-share-row"><label for="community-following-enabled">Seguir a otros miembros (y ellos a mi)</label><label class="switch"><input id="community-following-enabled" type="checkbox"><span></span></label></div>
+        <p id="community-following-status" class="community-message" role="status" aria-live="polite"></p>
         <p id="community-message" class="community-message" role="status" aria-live="polite"></p>
-        <div class="modal-actions"><button id="community-refresh" type="button" class="secondary">Actualizar comunidad</button></div>
       </section>
     </div>
   </body>

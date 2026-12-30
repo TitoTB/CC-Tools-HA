@@ -11,13 +11,15 @@ import { applyStartedVirtualPrint, manualVirtualPrintConfig, startVirtualPrint }
 import { cancelFlowPreparations } from './flowSlicerApi.js';
 import { isFinishPrintStartRun } from './finishPrintSelection.js';
 import { finishPrintSlotMinutes } from './finishPrintSchedule.js';
+import { printerMetadataSync } from './printerMetadata.js';
 import {
   activateFinishPrintProfile,
   activateNextFinishPrintProfile,
   normalizeFinishPrintProfiles,
   syncActiveFinishPrintProfile
 } from './finishPrintProfiles.js';
-import { buildCommentKindPlan, countTodayComments, runModelComment } from './modelCommentTask.js';
+import { buildCommentKindPlan, effectiveCommentCounts, runModelComment } from './modelCommentTask.js';
+import { commentDailyProgressSync, commentBadgeCount } from './commentDailyProgress.js';
 import { checkModelBoostAvailability, runModelBoost } from './modelBoostTask.js';
 import { redeemShopGoal } from './shopGoal.js';
 import { readShopOrders } from './shopOrders.js';
@@ -86,13 +88,17 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
   const runToken = beginSchedulerRun(taskId, source, timeoutMs + 2 * POINTS_SYNC_TIMEOUT_MS, new Date(startedAt));
   cancellationRequest = null;
   let preparationCancelled = false;
+  let executionAccountId = '';
   console.log(`[scheduler] Inicio: ${taskDisplayName(taskId)} · ${source} · límite ${Math.round(timeoutMs / 1000)} s`);
 
   try {
     const result = await executeWithTimeout((async () => {
       await ensureTaskApiSession(await readConfig());
+      if (taskId === 'finishPrint') await printerMetadataSync.refresh().catch(() => []);
+      if (taskId === 'comments') await commentDailyProgressSync.refresh({ force:true }).catch(() => null);
       await refreshPointsFromApi({ reason: `${taskId}:start` });
       const config = await readConfig();
+      executionAccountId = String(config.crealityProfile?.userId || '');
       // The points read can itself invalidate an expired token.
       await ensureTaskApiSession(config);
       const taskConfig = config.tasks[taskId];
@@ -146,7 +152,7 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
       scheduledFor,
       finishedAt: new Date().toISOString(),
       screenshots: result.screenshots || [],
-      details: result.details || {}
+      details: taskId === 'comments' ? { ...result.details, accountId:executionAccountId } : result.details || {}
     });
 
     const freshConfig = await readConfig();
@@ -269,6 +275,15 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
       return { status: 'skipped', message: error.message };
     }
 
+    if (source === 'schedule' && taskId === 'finishPrint' && error.code === 'FLOWSLICER_SLICE_COOLDOWN') {
+      const freshConfig = await readConfig();
+      delayPendingTaskPlan(freshConfig.tasks.finishPrint, taskId, error.retryAt);
+      syncActiveFinishPrintProfile(freshConfig.tasks.finishPrint);
+      activateNextFinishPrintProfile(freshConfig.tasks.finishPrint);
+      await writeConfig(freshConfig);
+      return { status: 'skipped', message: error.message };
+    }
+
     const scheduledTimeout = source === 'schedule' && error.code === 'TASK_EXECUTION_TIMEOUT';
     const retryMessage = scheduledTimeout
       ? `${error.message} Se reintentará automáticamente.`
@@ -285,7 +300,11 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
     freshConfig.tasks[taskId].lastStatus = scheduledTimeout ? 'skipped' : 'error';
     freshConfig.tasks[taskId].lastMessage = runMessage;
     const failedResult = { success: false, details };
-    if (scheduledTimeout) {
+    if (source === 'schedule' && taskId === 'finishPrint' && error.code === 'FLOWSLICER_ENTITLEMENT_REJECTED' && error.retryAt) {
+      delayPendingTaskPlan(freshConfig.tasks.finishPrint, taskId, error.retryAt);
+      syncActiveFinishPrintProfile(freshConfig.tasks.finishPrint);
+      activateNextFinishPrintProfile(freshConfig.tasks.finishPrint);
+    } else if (scheduledTimeout) {
       delayPendingTaskPlan(
         freshConfig.tasks[taskId],
         taskId,
@@ -316,6 +335,7 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
   } finally {
     try {
       await refreshPointsFromApi({ reason: `${taskId}:finish` });
+      if (taskId === 'comments') await commentDailyProgressSync.refresh({ force:true }).catch(() => null);
     } finally {
       const elapsedSeconds = Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000));
       console.log(`[scheduler] Fin: ${taskDisplayName(taskId)} · ${source} · ${elapsedSeconds} s`);
@@ -496,7 +516,7 @@ async function tick() {
     if (taskId === 'finishPrint' && ensureFinishPrintPlan(task, runs, new Date())) {
       await writeConfig(config);
     }
-    if (taskId === 'comments' && ensureCommentPlan(task, runs, new Date())) {
+    if (taskId === 'comments' && ensureCommentPlan(task, runs, new Date(), config.crealityProfile?.userId)) {
       await writeConfig(config);
     }
 
@@ -941,6 +961,7 @@ async function appendExecutionError(taskId, source, startedAt, error, options = 
   });
   const details = {
     file: error.finishPrintFile || null,
+    ...(typeof error.actionExecuted === 'boolean' ? { actionExecuted: error.actionExecuted } : {}),
     execution: error.execution || { channel: 'unknown', label: 'No determinado', fallbackUsed: false },
     failures: [{
       ...(error.design ? { title: error.design.title, url: error.design.url } : {}),
@@ -1084,19 +1105,21 @@ export function advanceFinishPrintPlan(taskConfig) {
   taskConfig.nextRunAt = plan[cursor] || '';
 }
 
-function ensureCommentPlan(taskConfig, runs = [], now = new Date()) {
+export function ensureCommentPlan(taskConfig, runs = [], now = new Date(), userId = '') {
   const today = dayKey(taskConfig.timezone || 'Europe/Madrid', now);
-  const counts = countTodayComments(runs, taskConfig.timezone, now);
-  const creditedToday = counts.image + counts.text;
+  const counts = effectiveCommentCounts(runs, taskConfig, userId, now);
+  const creditedToday = commentBadgeCount(counts, taskConfig);
   const attemptsToday = runs.filter((run) => run.taskId === 'comments'
     && run.source === 'schedule'
     && dayKey(taskConfig.timezone || 'Europe/Madrid', new Date(run.finishedAt || run.createdAt)) === today).length;
   const doneCount = Math.max(creditedToday, attemptsToday);
   if (taskConfig.commentPlanDate === today) {
     const plan = Array.isArray(taskConfig.commentPlan) ? taskConfig.commentPlan : [];
-    const cursor = Math.min(plan.length, Math.max(doneCount, Number(taskConfig.commentPlanCursor) || 0));
-    const nextRunAt = plan[cursor] || '';
+    const baseline = Math.max(0, Number(taskConfig.commentPlanBaselineCount) || 0);
+    const cursor = Math.min(plan.length, Math.max(doneCount - baseline, Number(taskConfig.commentPlanCursor) || 0));
     const kindPlanChanged = ensureCommentKindPlan(taskConfig, counts, plan.length, cursor);
+    if (taskConfig.commentKindPlan.length < plan.length) taskConfig.commentPlan = plan.slice(0, taskConfig.commentKindPlan.length);
+    const nextRunAt = taskConfig.commentPlan[cursor] || '';
     const changed = kindPlanChanged
       || cursor !== taskConfig.commentPlanCursor
       || nextRunAt !== (taskConfig.nextRunAt || '');
@@ -1114,21 +1137,23 @@ function ensureCommentPlan(taskConfig, runs = [], now = new Date()) {
   taskConfig.commentKindPlan = buildCommentKindPlan(taskConfig, counts);
   taskConfig.commentPlanCursor = generated.cursor;
   taskConfig.commentPlanDoneCount = doneCount;
+  taskConfig.commentPlanBaselineCount = doneCount;
   taskConfig.nextRunAt = generated.nextRunAt;
   return true;
 }
 
 function ensureCommentKindPlan(taskConfig, counts, planLength, cursor) {
   const current = Array.isArray(taskConfig.commentKindPlan) ? taskConfig.commentKindPlan : [];
-  if (current.length === planLength
-    && current.slice(cursor).every((kind) => kind === 'image' || kind === 'text')) return false;
-  const pendingKinds = buildCommentKindPlan(taskConfig, counts);
-  taskConfig.commentKindPlan = [
-    ...Array(cursor).fill(''),
-    ...pendingKinds.slice(0, Math.max(0, planLength - cursor))
-  ];
-  while (taskConfig.commentKindPlan.length < planLength) taskConfig.commentKindPlan.push('text');
-  return true;
+  const available = buildCommentKindPlan(taskConfig, counts, () => 0.5);
+  const quota = { image:available.filter(kind => kind === 'image').length, text:available.filter(kind => kind === 'text').length };
+  const pending = [];
+  for (const kind of current.slice(cursor)) if (quota[kind] > 0) { pending.push(kind); quota[kind]--; }
+  for (const kind of ['image','text']) while (quota[kind]-- > 0) pending.push(kind);
+  const updated = [...current.slice(0, cursor), ...pending.slice(0, Math.max(0, planLength - cursor))];
+  while (updated.length < cursor) updated.push('');
+  const changed = JSON.stringify(updated) !== JSON.stringify(current);
+  taskConfig.commentKindPlan = updated;
+  return changed;
 }
 
 function scheduledCommentKind(taskConfig) {

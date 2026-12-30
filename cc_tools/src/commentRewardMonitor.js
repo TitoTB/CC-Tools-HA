@@ -72,6 +72,7 @@ export async function checkPendingCommentRewards({
               : 'No se pudo confirmar la publicación del comentario; no se repetirá automáticamente en este diseño.',
           finishedAt: now.toISOString(),
           details: {
+            accountId:verification.ownUserId || '',
             execution: { channel: 'api', label: 'API (verificación)', fallbackUsed: false },
             commentVerificationId: verification.id, publicationId: verification.publicationId,
             publicationConfirmed: verification.published,

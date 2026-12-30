@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.68
+
+- Incorpora seguimiento API-first de perfiles, desactivado por defecto y con autorización explícita para la cuenta conectada. Permite seguir a Aguacatec y, al compartir el perfil, a los miembros actuales y nuevos de la comunidad; comprueba las relaciones existentes, evita seguirse a sí mismo y revalida la cuenta antes de cada acción. Desactivar la opción no deja de seguir a nadie.
+- Añade el control de seguimiento en Ajustes > Sesión y en el popup de comunidad, con preferencias coordinadas, recuperación tras reiniciar y reintentos en segundo plano. Simplifica el popup eliminando el botón Actualizar comunidad y actualiza sus textos.
+- Homogeneiza la casilla de seguimiento con Inicio de sesión automático, amplía el espacio del estado de los perfiles favoritos y utiliza el enlace de Telegram en inglés cuando ese idioma está seleccionado. Retira el listado de candidatos del popup Made to Shine.
+- Corrige #50: sincroniza el contador y la planificación de comentarios con el progreso diario confirmado por la API, también cuando se completó fuera de CC Tools. Combina los totales sin duplicarlos, conserva la distinción entre progreso ya completado y publicaciones nuevas, y vincula la consulta a la cuenta, fecha y zona horaria.
+- Corrige #49: relaciona las impresoras mediante su identidad interna y sincroniza automáticamente el nombre visible del Banco de trabajo en tarjetas, selectores y programaciones, sin perder horarios, archivos ni rotaciones al renombrarlas. Las configuraciones antiguas ambiguas requieren volver a seleccionar la impresora.
+- Distingue biblioteca G-code vacía, archivos incompatibles y errores de consulta. Registra los fallos del catálogo en Logs con la etapa y la respuesta API, y avisa cuando una programación tiene 0 impresiones al día sin modificar el valor.
+- Mejora el diagnóstico de #48: identifica el rechazo de derechos de laminado 400006, conserva el código, mensaje e identificador de solicitud de Creality y el diseño afectado, sin dar por confirmado que se haya agotado la cuota ni que se haya enviado una impresión.
+- Espacia los reintentos de ese rechazo a 1, 2, 4 y como máximo 6 horas por cuenta. Conserva el plazo tras reiniciar y pospone el intento programado sin consumirlo ni repetir avisos durante la espera. La biblioteca G-code y el seguimiento de trabajos ya aceptados conservan su funcionamiento.
+
+- Corrige #44: conserva la respuesta autenticada del perfil durante toda la navegación y recuperación de la página, con un margen adicional de 45 segundos después de la carga. Las respuestas tempranas se procesan inmediatamente; una ausencia de respuesta sigue siendo inconclusa y no confirma ni cierra la sesión.
+- Guarda los fallos de «Cerrar navegador» en Logs como «Sesión de Creality Cloud», con el diagnóstico técnico y los tiempos de la comprobación. La respuesta del servidor también incluye el diagnóstico disponible.
+
 ## 1.0.67
 
 - Corrige la primera sincronización comunitaria: utiliza la próxima franja escalonada dentro de las siguientes 24 horas, sin saltarse un día. Al actualizar repara las fechas antiguas que podían retrasarla casi 48 horas y conserva la cadencia diaria después de las consultas manuales.

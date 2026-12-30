@@ -48,6 +48,11 @@ import { startDesignMetadataRepair, stopDesignMetadataRepair } from './designMet
 import { readFavoriteProfile } from './crealityFavoriteProfile.js';
 import { DEFAULT_FAVORITE_PROFILE, normalizeFavoriteProfiles, parseFavoriteProfileUrl } from './favoriteProfiles.js';
 import { communityService } from './community.js';
+import { profileFollowingService } from './profileFollowing.js';
+import { recordLoginConfirmationError } from './loginDiagnostics.js';
+import { printerMetadataSync, syncConfiguredPrinterMetadata } from './printerMetadata.js';
+import { recordPrinterDiscoveryError } from './printerDiscoveryDiagnostics.js';
+import { resolvePrinter, syncPrinterProfile, mergePrinterInventory } from '../public/assets/printerIdentity.js';
 import { effectiveFavoriteProfiles, removesCommunityPriority } from './communityProfiles.js';
 import {
   favoriteProfilesRefreshRunning,
@@ -72,7 +77,8 @@ import {
   normalizeGcodeRecords
 } from './finishPrintSelection.js';
 import { filterDesigns, normalizeDesignSort, sortDesigns } from './designSearch.js';
-import { buildCommentKindPlan, countTodayComments, normalizeComments } from './modelCommentTask.js';
+import { buildCommentKindPlan, effectiveCommentCounts, normalizeComments } from './modelCommentTask.js';
+import { commentDailyProgressSync, commentBadgeCount } from './commentDailyProgress.js';
 import { CATALOG_CATEGORIES, normalizeCatalogCategories } from './modelDownloadTask.js';
 import { normalizeShopGoal, readShopCatalog } from './shopGoal.js';
 import { readShopOrders } from './shopOrders.js';
@@ -115,6 +121,8 @@ app.use('/api', (_req, res, next) => {
 app.use('/assets', express.static(path.join(publicDir, 'assets')));
 
 app.get('/api/status', async (req, res) => {
+  const printerInventory = await printerMetadataSync.refresh().catch(() => []);
+  await commentDailyProgressSync.refresh().catch(() => null);
   let config = await readConfig();
   const availability = await readApiBoostAvailability();
   if (availability && config.tasks.modelBoosts.availabilityCheckedAt !== availability.checkedAt) {
@@ -136,12 +144,13 @@ app.get('/api/status', async (req, res) => {
     browser: browserManagerState(),
     runtimePaths: { downloads: tempDownloadsDir() },
     favoriteProfilesRefreshRunning: favoriteProfilesRefreshRunning(),
-    config: sanitizeConfig(config),
+    config: { ...sanitizeConfig(config), profileFollowing: await profileFollowingService.status(config) },
     nextExecutions: buildNextExecutions(config, runs),
     dailyCounters: buildDailyCounters(config, runs),
     healthMetrics: buildHealthMetrics(config, runs),
     latestRuns: runs.slice(0, 20),
-    madeToShine
+    madeToShine,
+    printerInventory
   });
 });
 
@@ -466,6 +475,9 @@ app.delete('/api/creality/favorites/:userId', async (req, res) => {
 app.post('/api/tasks/finish-print/discover-printers', async (req, res) => {
   try {
     const printers = await discoverPrinters();
+    printerMetadataSync.observe(printers);
+    const config = await readConfig();
+    if (syncConfiguredPrinterMetadata(config.tasks.finishPrint, printers)) await writeConfig(config);
     res.json({ ok: true, printers });
   } catch (error) {
     res.status(409).json({ ok: false, error: error.code || error.message, message: error.message });
@@ -477,17 +489,23 @@ app.post('/api/tasks/finish-print/discover-files', async (req, res) => {
     const printerName = String(req.body?.printerName || '').trim();
     const profileId = String(req.body?.profileId || '').trim();
     const config = await readConfig();
+    const { ensureTaskApiSession } = await import('./taskSession.js');
+    await ensureTaskApiSession(config);
     const profile = normalizeFinishPrintProfiles(config.tasks.finishPrint)
-      .find((item) => item.id === profileId && item.printerName === printerName);
-    const files = await discoverGcodeFiles({
+      .find((item) => item.id === profileId);
+    const result = await discoverGcodeFiles({
       name: printerName,
       deviceName: String(req.body?.deviceName || '').trim() || profile?.printerDeviceName,
+      deviceId: String(req.body?.deviceId || '').trim() || profile?.printerDeviceId,
       printerInterName: String(req.body?.printerInterName || '').trim() || profile?.printerInterName,
       deviceType: req.body?.deviceType ?? profile?.printerDeviceType
-    });
-    res.json({ ok: true, files });
+    }, { detailed: true });
+    printerMetadataSync.observe([result.printer]);
+    if (syncConfiguredPrinterMetadata(config.tasks.finishPrint, [result.printer])) await writeConfig(config);
+    res.json({ ok: true, ...result });
   } catch (error) {
-    res.status(409).json({ ok: false, error: error.code || error.message, message: error.message });
+    const diagnostic = await recordPrinterDiscoveryError(error).catch(() => null);
+    res.status(409).json({ ok: false, error: error.code || error.message, message: error.message, diagnostic });
   }
 });
 
@@ -506,12 +524,15 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
     const task = config.tasks.finishPrint;
     const profiles = normalizeFinishPrintProfiles(task);
     const statuses = await readPrinterStatuses(finishPrintKnownPrinters(profiles, task), { pendingPrint: task.pendingVerification });
+    printerMetadataSync.observe(statuses);
+    const metadataChanged = syncConfiguredPrinterMetadata(task, statuses);
     const { personalFavoritePrints } = await import('./favoritePrintCatalog.js');
-    let changed = false;
+    let changed = metadataChanged;
     for (const status of statuses) {
       status.favoritePrintSelections = personalFavoritePrints(config, status.deviceName);
-      const profile = profiles.find((item) => item.printerName === status.printerName
-        || (item.printerDeviceName && item.printerDeviceName === status.deviceName));
+      const matching = resolvePrinter(status, mergePrinterInventory(profiles));
+      const profile = matching ? profiles.find(item => (matching.deviceName && item.printerDeviceName === matching.deviceName)
+        || (!item.printerDeviceName && matching.deviceId && item.printerDeviceId === matching.deviceId)) : null;
       if (profile) {
         status.printerProfileId = profile.id;
         if (status.telemetryId && profile.printerTelemetryId !== status.telemetryId) {
@@ -547,7 +568,7 @@ app.post('/api/tasks/finish-print/status', async (req, res) => {
       status.submissionIntent = await printIntentStatus(status.deviceName);
     }
     if (changed) {
-      task.printerProfiles = profiles;
+      task.printerProfiles = profiles.map(profile => syncPrinterProfile(profile, statuses));
       await writeConfig(config);
     }
     await logPrinterStatusDiscrepancies(statuses);
@@ -775,8 +796,12 @@ app.post('/api/tasks/finish-print/favorites', async (req, res) => {
     const config = await readConfig(); await ensureTaskApiSession(config);
     const deviceName = String(req.body?.deviceName || '');
     const catalog = await readFavoritePrintCatalog(deviceName, { config, page: req.body?.page, sort: req.body?.sort, direction: req.body?.direction, refresh: req.body?.refresh === true });
-    res.json({ ok: true, ...catalog, selected: personalFavoritePrints(config, deviceName) });
-  } catch (error) { res.status(409).json({ ok: false, error: error.code || 'FAVORITE_PRINT_CATALOG_UNAVAILABLE', message: error.message }); }
+    const inventory = await printerMetadataSync.refresh().catch(() => []);
+    res.json({ ok: true, ...catalog, selected: personalFavoritePrints(config, deviceName), printer: resolvePrinter({ deviceName }, inventory) });
+  } catch (error) {
+    const diagnostic = await recordPrinterDiscoveryError(error).catch(() => null);
+    res.status(409).json({ ok: false, error: error.code || 'FAVORITE_PRINT_CATALOG_UNAVAILABLE', message: error.message, diagnostic });
+  }
 });
 
 app.patch('/api/tasks/finish-print/favorites', async (req, res) => {
@@ -916,6 +941,16 @@ app.post('/api/settings/language', async (req, res) => {
   config.interface = { language, detectedLanguage };
   await writeConfig(config);
   return res.json({ ok: true, interface: config.interface });
+});
+
+app.post('/api/profile-following', async (req, res) => {
+  try {
+    const following = await profileFollowingService.setEnabled(req.body?.enabled);
+    res.json({ ok: true, following });
+  } catch (error) {
+    res.status(409).json({ ok: false, error: error.code || 'PROFILE_FOLLOWING_UNAVAILABLE',
+      message: error.code?.startsWith('PROFILE_FOLLOWING_') ? error.message : 'El seguimiento automático no está disponible. Se reintentará más tarde.' });
+  }
 });
 
 app.post('/api/community', async (req, res) => {
@@ -1108,7 +1143,7 @@ app.patch('/api/config', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'WINDOW_TOO_SHORT', requiredMinutes });
     }
     if (task.enabled) {
-      const counts = countTodayComments(await readRuns(), task.timezone);
+      const counts = effectiveCommentCounts(await readRuns(), task, config.crealityProfile?.userId);
       const remainingCount = Math.max(0, task.imageDailyLimit - counts.image)
         + Math.max(0, task.textDailyLimit - counts.text);
       const generated = generateDownloadPlan(task, new Date(), { remainingCount });
@@ -1116,7 +1151,8 @@ app.patch('/api/config', async (req, res) => {
       task.commentPlan = generated.plan;
       task.commentKindPlan = buildCommentKindPlan(task, counts);
       task.commentPlanCursor = generated.cursor;
-      task.commentPlanDoneCount = counts.image + counts.text;
+      task.commentPlanDoneCount = commentBadgeCount(counts, task);
+      task.commentPlanBaselineCount = task.commentPlanDoneCount;
       task.nextRunAt = generated.nextRunAt;
     } else {
       task.commentPlan = [];
@@ -1481,6 +1517,7 @@ app.post('/api/tasks/creality/login/open', async (req, res) => {
 });
 
 app.post('/api/tasks/creality/login/close', async (req, res) => {
+  const startedAt = new Date().toISOString();
   try {
     const result = await closeLoginBrowser();
     const profile = await readCrealityProfile();
@@ -1507,10 +1544,15 @@ app.post('/api/tasks/creality/login/close', async (req, res) => {
     });
   } catch (error) {
     if (error.code === 'LOGIN_REQUIRED') await pauseForLoginAndNotify('login', error);
+    const diagnostic = await recordLoginConfirmationError(error, { startedAt }).catch(() => {
+      console.warn('[login] No se pudo guardar el diagnóstico de confirmación de sesión.');
+      return null;
+    });
     res.status(409).json({
       ok: false,
       error: error.code || 'LOGIN_CONFIRMATION_FAILED',
-      message: error.message || 'No se pudo confirmar la sesión de Creality Cloud.'
+      message: error.message || 'No se pudo confirmar la sesión de Creality Cloud.',
+      ...(diagnostic ? { diagnostic } : {})
     });
   }
 });
@@ -1550,6 +1592,7 @@ startFinishPrintMonitor();
 startCommentRewardMonitor();
 startFavoriteModelIndex();
 communityService.start();
+profileFollowingService.start();
 startDesignMetadataRepair();
 
 const server = app.listen(port, host, () => {
@@ -1563,6 +1606,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     stopCommentRewardMonitor();
     stopFavoriteModelIndex();
     communityService.stop();
+    profileFollowingService.stop();
     stopDesignMetadataRepair();
     await shutdownBrowser();
     server.close(() => process.exit(0));
@@ -1676,7 +1720,7 @@ function buildDailyCounters(config, runs) {
       timezone: config.tasks.finishPrint.timezone || config.timezone || 'Europe/Madrid'
     }, countTodayRuns(runs, 'finishPrint', config.tasks.finishPrint, countCreditedFinishPrintRun)),
     modelDownloads: countTodayRuns(runs, 'modelDownloads', config.tasks.modelDownloads, countDownloadedDesigns),
-    comments: countTodayRuns(runs, 'comments', config.tasks.comments, countCreditedComments),
+    comments: commentBadgeCount(effectiveCommentCounts(runs, config.tasks.comments, config.crealityProfile?.userId), config.tasks.comments),
     modelBoosts: countTodayRuns(runs, 'modelBoosts', config.tasks.modelBoosts, countConsumedBoosts),
     modelLikes: countTodayRuns(runs, 'modelLikes', config.tasks.modelLikes, countActedDesigns),
     modelCollections: countTodayRuns(runs, 'modelCollections', config.tasks.modelCollections, countActedDesigns)
@@ -1740,6 +1784,7 @@ function buildSchedulePreview(config, runs = []) {
     planKey: 'commentPlan',
     cursorKey: 'commentPlanCursor',
     events: todayCommentEvents(runs, config.tasks.comments),
+    pendingLimit: buildCommentKindPlan(config.tasks.comments, effectiveCommentCounts(runs, config.tasks.comments, config.crealityProfile?.userId)).length,
     maxDailyLimit: 6,
     eventLabel: (event) => commentScheduleLabel(event.commentKind),
     pendingLabel: (_runAt, index, cursor) => commentScheduleLabel(config.tasks.comments.commentKindPlan?.[cursor + index])
@@ -1830,7 +1875,8 @@ function addPlannedTaskItems({
   events,
   maxDailyLimit,
   eventLabel,
-  pendingLabel
+  pendingLabel,
+  pendingLimit = Infinity
 }) {
   if (!taskConfig?.enabled) return;
   const timezone = taskConfig.timezone || 'Europe/Madrid';
@@ -1851,6 +1897,7 @@ function addPlannedTaskItems({
   const cursor = Math.max(0, Number(taskConfig[cursorKey]) || 0);
   effectivePendingPlan(taskConfig, plan, cursor)
     .filter((runAt) => dayKey(timezone, new Date(runAt)) === today)
+    .slice(0, pendingLimit)
     .forEach((runAt, index) => {
       items.push({
         taskId,
@@ -2056,7 +2103,7 @@ async function rebuildSchedulesForTimezone(config) {
 
   const comments = config.tasks.comments;
   if (comments.enabled) {
-    const counts = countTodayComments(runs, comments.timezone);
+    const counts = effectiveCommentCounts(runs, comments, config.crealityProfile?.userId);
     const remainingCount = Math.max(0, comments.imageDailyLimit - counts.image)
       + Math.max(0, comments.textDailyLimit - counts.text);
     const generated = generateDownloadPlan(comments, new Date(), { remainingCount });
@@ -2064,7 +2111,8 @@ async function rebuildSchedulesForTimezone(config) {
     comments.commentPlan = generated.plan;
     comments.commentKindPlan = buildCommentKindPlan(comments, counts);
     comments.commentPlanCursor = generated.cursor;
-    comments.commentPlanDoneCount = counts.image + counts.text;
+    comments.commentPlanDoneCount = commentBadgeCount(counts, comments);
+    comments.commentPlanBaselineCount = comments.commentPlanDoneCount;
     comments.nextRunAt = generated.nextRunAt;
   }
 }
@@ -2105,7 +2153,8 @@ async function applyFinishPrintProfilesConfig(config, input) {
   for (const profile of profiles) {
     const previousProfile = previousById.get(profile.id);
     const selectionChanged = !previousProfile
-      || previousProfile.printerName !== profile.printerName
+      || (previousProfile.printerDeviceName || previousProfile.printerDeviceId || previousProfile.printerName)
+        !== (profile.printerDeviceName || profile.printerDeviceId || profile.printerName)
       || previousProfile.printMode !== profile.printMode
       || previousProfile.printSource !== profile.printSource
       || previousProfile.scheduleType !== profile.scheduleType

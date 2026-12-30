@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { dailyPrintRewardCount, localDateKey, mergePointsState, mergePointTransactions } from '../src/pointsCounter.js';
 import { buildHomeAssistantState } from '../src/homeAssistantApi.js';
+import { commentBadgeCount } from '../src/commentDailyProgress.js';
+import { effectiveCommentCounts } from '../src/modelCommentTask.js';
 
 const now = new Date('2026-12-01T10:00:00Z');
 const rewards = { source: 'api-history', date: '2026-12-01', timezone: 'Europe/Madrid', count: 3, updatedAt: now.toISOString() };
@@ -46,7 +48,7 @@ test('la interfaz y Home Assistant reciben las recompensas API aunque los regist
   const start = source.indexOf('function buildDailyCounters(');
   const end = source.indexOf('\nfunction buildSchedulePreview(', start);
   const context = vm.createContext({
-    dailyPrintRewardCount, countTodayRuns: () => 0,
+    dailyPrintRewardCount, commentBadgeCount, effectiveCommentCounts, countTodayRuns: () => 0,
     countCheckinRun() {}, countCreditedFinishPrintRun() {}, countDownloadedDesigns() {},
     countCreditedComments() {}, countConsumedBoosts() {}, countActedDesigns() {}
   });
@@ -58,4 +60,10 @@ test('la interfaz y Home Assistant reciben las recompensas API aunque los regist
   const dailyCounters = context.buildDailyCounters(config, []);
   assert.equal(dailyCounters.finishPrint, 3);
   assert.equal(buildHomeAssistantState({ config, dailyCounters }).tasks.print.dailyCount, 3);
+  config.crealityProfile = {userId:'42'};
+  config.tasks.comments = {timezone:'Europe/Madrid',textDailyLimit:1,imageDailyLimit:0,dailyLimit:1,
+    dailyProgress:{userId:'42',timezone:'Europe/Madrid',date:today,checkedAt:new Date().toISOString(),text:{done:1,valid:1}}};
+  const synchronized = context.buildDailyCounters(config, []);
+  assert.equal(synchronized.comments, 1);
+  assert.equal(buildHomeAssistantState({config,dailyCounters:synchronized}).tasks.comments.dailyCount, 1);
 });

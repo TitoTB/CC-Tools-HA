@@ -12,6 +12,7 @@ import { uploadCommentImage, assertCommentValidation } from './apiCommentImage.j
 import { beginCommentVerification, commentVerificationDiagnostic, evaluateCommentReward, pendingCommentVerification, recoverCommentPublication } from './commentVerification.js';
 import { readApiPointsSummary } from './pointsCounter.js';
 import { summarizeApiResponse, diagnosticDesign } from './apiDiagnostics.js';
+import { mergeDailyCommentCounts, currentCommentProgress } from './commentDailyProgress.js';
 
 export function commentSubmissionDiagnostic(response, design, kind) {
   const api = summarizeApiResponse(response, '/api/cxy/comment/postComment');
@@ -37,9 +38,15 @@ export async function runModelComment(taskConfig = {}, options = {}) {
   if (!entries.length) return skipped('No hay comentarios activos en la biblioteca.');
 
   const runs = await readRuns();
-  const counts = countTodayComments(runs, taskConfig.timezone);
+  const counts = effectiveCommentCounts(runs, taskConfig, options.ownUserId);
   const kind = selectCommentKind(taskConfig, entries, counts, options.commentKind);
-  if (!kind) return skipped('Los comentarios configurados para hoy ya están completados.');
+  if (!kind) {
+    const remote = currentCommentProgress(taskConfig, options.ownUserId);
+    return skipped(remote ? 'El progreso diario de comentarios ya está completado. Sincronizado con Creality Cloud; no se publicó otro comentario.'
+      : 'Los comentarios configurados para hoy ya están completados.', null,
+      { actionExecuted:false, dailyProgressSynchronized:Boolean(remote), accountId:String(options.ownUserId || ''),
+        ...(remote ? { execution:{ channel:'api', label:'API', fallbackUsed:false } } : {}) });
+  }
   if (pendingCommentVerification(allDesigns, kind)) return skipped('Hay un comentario de este tipo pendiente de confirmar. Se comprobará por API antes de publicar otro.');
   if (!designs.length) return skipped('No hay diseños descargados pendientes de comentar.');
 
@@ -53,7 +60,9 @@ export async function runModelComment(taskConfig = {}, options = {}) {
   if (options.ownUserId) {
     const before = await apiProgress(incentive.title);
     fallbackReason = before ? 'API_NO_VERIFIABLE_COMMENT_CANDIDATE' : 'API_INCENTIVE_PROGRESS_UNAVAILABLE';
-    if (before?.completed) return skipped(`La recompensa diaria "${incentive.title}" ya estaba completada.`, { status: 'already_completed', before, after: before }, { execution: { channel: 'api', label: 'API', fallbackUsed: false } });
+    if (before?.completed) return skipped(`La recompensa diaria "${incentive.title}" ya estaba completada. Progreso diario confirmado por Creality Cloud; no se publicó otro comentario.`,
+      { status: 'already_completed', before, after: before }, { actionExecuted:false, commentKind:kind,
+        accountId:String(options.ownUserId), execution: { channel: 'api', label: 'API', fallbackUsed: false } });
     if (before && !before.completed) {
       const ordered = prioritizedCommentCandidates(designs, allDesigns, taskConfig.prioritizeFavorites !== false);
       for (const candidate of ordered) {
@@ -318,6 +327,25 @@ export function countTodayComments(runs = [], timezone = 'Europe/Madrid', now = 
     if (kind === 'image' || kind === 'text') counts[kind] += 1;
     return counts;
   }, { image: 0, text: 0 });
+}
+
+export function effectiveCommentCounts(runs, taskConfig, userId, now = new Date()) {
+  // Once progress is scoped, legacy logs without an account cannot be safely
+  // attributed to this account. The API total supplies that historical progress.
+  const scopedProgress = Boolean(taskConfig?.dailyProgress?.userId);
+  const scopedRuns = userId ? runs.filter(run => run.details?.accountId
+    ? String(run.details.accountId) === String(userId) : !scopedProgress) : runs;
+  const counts = countTodayComments(scopedRuns, taskConfig?.timezone, now);
+  const today = dayKey(taskConfig?.timezone || 'Europe/Madrid', now);
+  for (const run of scopedRuns) {
+    const details = run.details || {}, progress = details.rewardVerification?.after, kind = details.commentKind;
+    if (run.taskId !== 'comments' || !userId || String(details.accountId || '') !== String(userId)
+      || details.rewardVerification?.status !== 'already_completed' || !INCENTIVES[kind]
+      || dayKey(taskConfig?.timezone || 'Europe/Madrid', new Date(run.finishedAt || run.createdAt)) !== today
+      || !Number.isInteger(progress?.done) || !Number.isInteger(progress?.valid) || progress.valid <= 0 || progress.done < 0) continue;
+    counts[kind] = Math.max(counts[kind], Math.min(progress.done, progress.valid));
+  }
+  return mergeDailyCommentCounts(counts, taskConfig, userId, now);
 }
 
 export function selectCommentKind(taskConfig = {}, entries = [], counts = { image: 0, text: 0 }, preferredKind = '') {
