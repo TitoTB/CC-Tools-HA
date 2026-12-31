@@ -97,8 +97,8 @@ export function createCommunityService({ read = readConfig, write = writeConfig,
       const result = await request(action, s, action === 'join' ? profile || s.profile : action === 'sync' ? s.profile : undefined);
       if (action === 'leave') return await saveCommunity({ ...COMMUNITY_DEFAULT, profileId: '', profiles: [], status: 'inactive' });
       const latest = await read(), oldMetadata = new Map((latest.community?.profiles || []).map(p => [p.userId, p]));
-      const profiles = result.profiles.map(p => ({ ...oldMetadata.get(String(p.userId)), userId: String(p.userId), name: p.name, avatarUrl: p.avatarUrl, profileUrl: p.profileUrl }));
-      const community = await saveCommunity({ enabled: true, profileId: s.profile.userId, profiles, pending: '', status: 'active', lastSyncAt: new Date(now()).toISOString(), nextSyncAt: nextCommunitySync(now(), s.installationId), nextAttemptAt: '', lastError: '' });
+      const profiles = result.profiles.map(p => ({ ...oldMetadata.get(String(p.userId)), userId: String(p.userId), name: p.name, avatarUrl: p.avatarUrl, profileUrl: p.profileUrl, priority: p.priority === true }));
+      const community = await saveCommunity({ enabled: true, profileId: s.profile.userId, profiles, pending: '', status: 'active', lastSyncAt: new Date(now()).toISOString(), priorityCheckedAt:new Date(now()).toISOString(), nextSyncAt: nextCommunitySync(now(), s.installationId), nextAttemptAt: '', lastError: '' });
       // Directory availability is independent of model-index API failures.
       Promise.resolve().then(() => scheduleIndex()).catch(e => console.error('[community] index:', e.message));
       return community;
@@ -164,7 +164,9 @@ export function createCommunityService({ read = readConfig, write = writeConfig,
       }
       if (force && c.community.nextAttemptAt && Date.parse(c.community.nextAttemptAt) > now()) throw fail('COMMUNITY_REFRESH_COOLDOWN', 'La comunidad no está disponible temporalmente. Espera al próximo reintento automático.');
       if (c.community.nextAttemptAt && Date.parse(c.community.nextAttemptAt) > now()) return;
-      if (!force && !c.community.pending && Date.parse(c.community.nextSyncAt || '') > now()) return;
+      // One metadata refresh after upgrading an existing registration. Even an
+      // older WordPress response is marked checked, avoiding polling loops.
+      if (!force && !c.community.pending && c.community.priorityCheckedAt && Date.parse(c.community.nextSyncAt || '') > now()) return;
       if (c.community.enabled && current === s.profile?.userId && c.crealityProfile?.name) {
         s.profile = publicProfile(c.crealityProfile); await persist(s);
       }

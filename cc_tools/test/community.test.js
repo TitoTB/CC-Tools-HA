@@ -10,6 +10,40 @@ import { DEFAULT_FAVORITE_PROFILE } from '../src/favoriteProfiles.js';
 import { favoriteAuthors, personalFavoritePrints } from '../src/favoritePrintCatalog.js';
 
 const profile = (id, name = id) => ({ userId: id, name, profileUrl: `https://www.crealitycloud.com/es/user/${id}`, avatarUrl: '' });
+test('community priority accepts only a boolean from the directory', () => {
+  const normalized = normalizeCommunity({ profiles: [
+    { ...profile('42'), priority: true }, { ...profile('43'), priority: 'true' }, profile('44')
+  ] });
+  assert.deepEqual(normalized.profiles.map(p => p.priority), [true, false, false]);
+});
+
+test('upgrading an existing registration refreshes priority metadata once, then resumes daily sync even with an older plugin',async t=>{
+  const f=await fixture(t);await f.service.toggle(true);
+  delete f.config().community.priorityCheckedAt;
+  await f.service.tick();
+  assert.equal(f.requests.length,2);
+  assert.ok(f.config().community.priorityCheckedAt);
+  await f.service.tick();
+  assert.equal(f.requests.length,2);
+  assert.equal(f.config().community.profiles.every(p=>p.priority===false),true);
+});
+
+test('sync replaces revoked or omitted priority while retaining index metadata', async t => {
+  const f = await fixture(t);
+  f.response(() => Response.json({ ok: true, profiles: [{ ...profile('42'), priority: true }, profile('99')] }));
+  await f.service.toggle(true);
+  assert.equal(f.config().community.profiles.find(p => p.userId === '42').priority, true);
+  const directory = f.config().community.profiles;
+  directory.find(p => p.userId === '42').indexedModelCount = 7;
+  f.advance(86400000);
+  f.response(() => Response.json({ ok: true, profiles: [profile('42'), { ...profile('99'), priority: true }] }));
+  await f.service.tick();
+  const own = f.config().community.profiles.find(p => p.userId === '42');
+  assert.equal(own.priority, false);
+  assert.equal(own.indexedModelCount, 7);
+  assert.equal(f.config().community.profiles.find(p => p.userId === '99').priority, true);
+  assert.equal('priority' in f.requests[0].body.profile, false);
+});
 test('community statistics include own profile and latest own design, while task authors still exclude self', () => {
   const date = '2026-12-28T12:52:00Z';
   const config = { crealityProfile: profile('42'), crealityFavorites: [{ ...profile('42'), lastModelIndexedAt: date }],

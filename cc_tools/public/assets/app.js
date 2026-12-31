@@ -6,6 +6,7 @@ if (remoteBrowserLink) remoteBrowserLink.href = remoteBrowserUrl();
 import { chooseFavoriteDesigns } from './favoritePrintUi.js';
 import { renderMadeToShine } from './madeToShineUi.js';
 import { createCommunityUi, communityCard, effectiveFavoriteAuthors } from './communityUi.js';
+import { profileHasPriority, renderPriorityAvatar } from './priorityUi.js';
 import { createProfileFollowingUi } from './profileFollowingUi.js';
 import { printerKey, printerReference, resolvePrinter, syncPrinterProfile, mergePrinterInventory } from './printerIdentity.js';
 const state = {
@@ -246,7 +247,7 @@ fields.crealityUserMenu = $('#creality-user-menu');
 fields.crealityProfileLink = $('#creality-profile-link');
 fields.crealityUserAvatarImage.addEventListener('error', () => {
   fields.crealityUserAvatarImage.hidden = true;
-  fields.crealityUserAvatarFallback.hidden = false;
+  fields.crealityUserAvatarFallback.removeAttribute('hidden');
 });
 
 fields.crealityUserAvatar.addEventListener('click', (event) => {
@@ -1214,7 +1215,7 @@ async function saveConfig(options = {}) {
       enabled: fields.boostsEnabled.checked,
       windowStart: fields.boostsWindowStart.value,
       windowEnd: fields.boostsWindowEnd.value,
-      favoriteOnly: fields.boostsFavoritesOnly.checked
+      favoriteOnly: true
     };
   }
 
@@ -2894,7 +2895,7 @@ function render() {
   fields.boostsEnabled.checked = boosts.enabled;
   fields.boostsWindowStart.value = boosts.windowStart || '08:00';
   fields.boostsWindowEnd.value = boosts.windowEnd || '12:00';
-  fields.boostsFavoritesOnly.checked = boosts.favoriteOnly !== false;
+  fields.boostsFavoritesOnly.checked = true;
   $('#run-boosts-now').disabled = Math.max(0, Number(boosts.availableBoosts) || 0) <= 0
     || Math.max(0, Number(state.dailyCounters.modelBoosts) || 0) >= 1;
   renderLastExecution(fields.likesLastRun, likes);
@@ -3201,6 +3202,12 @@ function renderCrealityProfile(profile = {}) {
   fields.crealityUserAvatar.setAttribute('aria-label', name
     ? t`Usuario de Creality Cloud: ${name}. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`
     : t`Usuario de Creality Cloud. Sesión ${sessionLabel.toLocaleLowerCase('es-ES')}`);
+  const priority = profileHasPriority(state.config, userId);
+  renderPriorityAvatar(fields.crealityUserAvatar, priority);
+  if (priority) {
+    fields.crealityUserAvatar.title += ` · ${t('Miembro con prioridad')}`;
+    fields.crealityUserAvatar.setAttribute('aria-label', `${fields.crealityUserAvatar.getAttribute('aria-label')}. ${t('Miembro con prioridad')}`);
+  }
   if (userId) {
     fields.crealityProfileLink.href = `https://www.crealitycloud.com/es/user/${encodeURIComponent(userId)}`;
     fields.crealityProfileLink.removeAttribute('aria-disabled');
@@ -3211,14 +3218,14 @@ function renderCrealityProfile(profile = {}) {
   if (!avatarUrl) {
     fields.crealityUserAvatarImage.hidden = true;
     fields.crealityUserAvatarImage.removeAttribute('src');
-    fields.crealityUserAvatarFallback.hidden = false;
+    fields.crealityUserAvatarFallback.removeAttribute('hidden');
     return;
   }
   if (fields.crealityUserAvatarImage.src !== avatarUrl) {
     fields.crealityUserAvatarImage.src = avatarUrl;
   }
   fields.crealityUserAvatarImage.hidden = false;
-  fields.crealityUserAvatarFallback.hidden = true;
+  fields.crealityUserAvatarFallback.setAttribute('hidden', '');
 }
 
 function renderFavoriteProfiles(profiles = []) {
@@ -3951,6 +3958,14 @@ function renderRunDetails(run) {
     ...failures.map((failure) => failure.diagnostic).filter(Boolean)
   ]);
   const items = [];
+
+  const originLabels = { priority:t('Autores con prioridad'), favorites:t('Otros autores favoritos'), public:t('Catálogo público') };
+  for (const group of [...new Set((run.details?.selectionOrigins || []).map(origin => origin.group))]) {
+    if (originLabels[group]) items.push(html`<li><strong>Origen del diseño</strong>: ${escapeHtml(originLabels[group])}</li>`);
+  }
+  if (run.details?.selectionDeferredAuthors?.length) {
+    items.push(html`<li><strong>Autores con reintento pendiente</strong>: ${escapeHtml(run.details.selectionDeferredAuthors.map(author => author.name || author.userId).join(', '))}</li>`);
+  }
 
   if (run.details?.execution?.label) {
     const fallback = run.details.execution.fallbackUsed ? ' · respaldo activado' : '';

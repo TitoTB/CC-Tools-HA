@@ -5,7 +5,8 @@ define('ABSPATH', __DIR__ . '/');
 define('ARRAY_A', 'ARRAY_A');
 define('DB_NAME', 'cc_tools_tests');
 define('CC_TOOLS_FILE', dirname(__DIR__) . '/cc-tools.php');
-define('CC_TOOLS_VERSION', '0.1.0');
+define('CC_TOOLS_VERSION', '0.1.4');
+define('CC_TOOLS_SCHEMA_VERSION', '2');
 class WP_Error {
     private $code;
     private $message;
@@ -17,19 +18,60 @@ class WP_Error {
 }
 function is_wp_error($v) { return $v instanceof WP_Error; }
 function sanitize_text_field($v) { return trim(strip_tags($v)); }
+function sanitize_email($value) { return filter_var(trim($value), FILTER_SANITIZE_EMAIL); }
+function is_email($value) { return filter_var($value, FILTER_VALIDATE_EMAIL) !== false; }
 function wp_parse_url($v) { return parse_url($v); }
 function wp_json_encode($v) { return json_encode($v); }
 function wp_salt($v) { return 'local-test-salt'; }
 function current_user_can($v) { return $GLOBALS['can_manage'] ?? false; }
 function wp_unslash($v) { return stripslashes($v); }
 function wp_verify_nonce($nonce, $action) { return $nonce === 'test:' . $action; }
-function wp_nonce_field($action, $name) { echo '<input name="' . esc_attr($name) . '" value="' . esc_attr('test:' . $action) . '">'; }
+function wp_nonce_field($action, $name) { echo '<input type="hidden" name="' . esc_attr($name) . '" value="' . esc_attr('test:' . $action) . '">'; }
 function esc_html($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); }
 function esc_attr($v) { return esc_html($v); }
 function esc_url($v) { return preg_match('~^https?://~', $v) ? esc_attr($v) : ''; }
 function plugins_url($v, $file) { return 'https://local.invalid/plugins/cc-tools/' . $v; }
 function admin_url($v) { return 'https://local.invalid/wp-admin/' . $v; }
 function wp_enqueue_style($handle, ...$args) { $GLOBALS['styles'][] = $handle; }
+function wp_enqueue_script($handle, ...$args) { $GLOBALS['scripts'][] = $handle; }
+function wp_create_nonce($action) { return 'test:' . $action; }
+function remove_accents($value) { return strtr($value, array('á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ñ'=>'n','Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ú'=>'U','Ñ'=>'N')); }
+function get_option($key, $default = false) { return $GLOBALS['options'][$key] ?? $default; }
+function get_user_by($field, $id) { return $GLOBALS['users'][(int) $id] ?? false; }
+function get_user_meta($id, $key, $single = false) { return $GLOBALS['user_meta'][(int) $id][$key] ?? ''; }
+function test_user_meta_matches($id, $condition) {
+    if (isset($condition['key'])) {
+        $exists = isset($GLOBALS['user_meta'][$id][$condition['key']]);
+        $value = get_user_meta($id, $condition['key'], true);
+        $compare = $condition['compare'] ?? '=';
+        if ($compare === 'EXISTS') { return $exists; }
+        if ($compare === '!=') { return $exists && $value != $condition['value']; }
+        if ($compare === 'LIKE') { return stripos(is_scalar($value) ? (string) $value : serialize($value), $condition['value']) !== false; }
+        return $exists && $value == $condition['value'];
+    }
+    $results = array();
+    foreach ($condition as $key => $child) { if ($key !== 'relation') { $results[] = test_user_meta_matches($id, $child); } }
+    return ($condition['relation'] ?? 'AND') === 'OR' ? in_array(true, $results, true) : !in_array(false, $results, true);
+}
+function get_users($args) {
+    $GLOBALS['user_queries'][] = $args;
+    $users = array_values(array_filter($GLOBALS['users'] ?? array(), function ($user) use ($args) {
+        if (isset($args['meta_query']) && !test_user_meta_matches($user->ID, $args['meta_query'])) { return false; }
+        if (!empty($args['search'])) {
+            $needle = trim($args['search'], '*');
+            foreach ($args['search_columns'] ?? array('user_login') as $column) {
+                if (stripos((string) ($user->$column ?? ''), $needle) !== false) { return true; }
+            }
+            return false;
+        }
+        return true;
+    }));
+    usort($users, function ($a, $b) { return $a->ID <=> $b->ID; });
+    return array_slice($users, $args['offset'] ?? 0, ($args['number'] ?? -1) === -1 ? null : $args['number']);
+}
+function cache_users($ids) {}
+function update_meta_cache($kind, $ids) {}
+function wp_date($format, $timestamp) { return gmdate($format, $timestamp); }
 function add_action($name, $callable, ...$args) { $GLOBALS['hooks'][$name][] = $callable; }
 function add_filter($name, $callable, ...$args) { $GLOBALS['hooks'][$name][] = $callable; }
 function register_rest_route($namespace, $route, $args) { $GLOBALS['routes'][$namespace . $route] = $args; }
@@ -43,6 +85,7 @@ class WP_HTTP_Response {
 require_once dirname(__DIR__) . '/includes/class-store.php';
 require_once dirname(__DIR__) . '/includes/class-community.php';
 require_once dirname(__DIR__) . '/includes/class-rest.php';
+require_once dirname(__DIR__) . '/includes/class-patreon.php';
 require_once dirname(__DIR__) . '/admin/class-admin.php';
 
 class Memory_Store {
@@ -94,6 +137,15 @@ class Memory_Store {
     public function rate($ip, $route, $now) { return $this->rate_allowed; }
     public function admin_rows($page) {
         return array_map(function ($p) { return array_merge($p, array('active_installations' => 1, 'installations' => 2, 'expires' => 1800000000)); }, array_values($this->profiles));
+    }
+    public function admin_profile_links() { return array_values($this->profiles); }
+    public function special_profile() {
+        foreach ($this->profiles as $id => $p) { if (($p['patreon_special'] ?? '') === 'aguacatec') { return (string) $id; } }
+        return '';
+    }
+    public function link_patreon($id, $wp_user_id, $special) {
+        $this->profiles[$id]['patreon_wp_user_id'] = $wp_user_id;
+        $this->profiles[$id]['patreon_special'] = $special;
     }
 }
 class Test_Request {

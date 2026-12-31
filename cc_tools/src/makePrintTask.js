@@ -1,10 +1,12 @@
 import { apiPost, apiSessionState } from './apiSession.js';
 import { readConfig } from './storage.js';
-import { readFavoritePrintCatalog, validateFavoritePrint } from './favoritePrintCatalog.js';
+import { validateFavoritePrint } from './favoritePrintCatalog.js';
 import { startFlowPrint } from './flowSlicerApi.js';
 import { flowError } from './flowSlicerSelection.js';
 import { createMakeHistory } from './makeHistory.js';
 import { readGeneralMakeCatalog, validateGeneralMakePrint } from './generalMakeCatalog.js';
+import { readMakeFavoriteCatalog } from './makeFavoriteCatalog.js';
+import { selectionGroupResolver } from './favoriteTaskPriority.js';
 
 const webPost = (endpoint, body) => apiPost(endpoint, body, { web: true });
 const eligible = row => Number(row.printTime) > 900 && Number(row.printTime) < 5400;
@@ -59,7 +61,7 @@ export async function hasOwnMakeRating(modelGroupId, ownUserId, { post = webPost
   throw flowError('MAKE_RATING_HISTORY_UNAVAILABLE', 'El historial de valoraciones supera el límite de consulta. No se imprimió.');
 }
 
-export async function startMakePrint(task, { config, catalog = readFavoritePrintCatalog,
+export async function startMakePrint(task, { config, catalog = readMakeFavoriteCatalog,
   generalCatalog = readGeneralMakeCatalog, validate = (row, device, options) => row.makeSource === 'catalog' ? validateGeneralMakePrint(row, device, options) : validateFavoritePrint(row, device, options),
   history = createMakeHistory(), execute = startFlowPrint, post = webPost, ownUserId = apiSessionState().userId, random = Math.random, assertActive } = {}) {
   if (task.pendingVerification?.printId) throw flowError('FINISH_PRINT_VERIFICATION_PENDING', 'Hay una impresión pendiente de finalizar y verificar.');
@@ -72,11 +74,15 @@ export async function startMakePrint(task, { config, catalog = readFavoritePrint
   const excluded = new Set(Object.keys(previous.designs));
   const examined = new Set();
   const skippedCandidates = [];
+  const selectionDeferredAuthors = [];
+  const groupOf = selectionGroupResolver(config);
   let preparations = 0;
   async function tryCatalog(available, source) {
+    selectionDeferredAuthors.push(...(available.deferredAuthors || []));
     const rows = available.rows.filter(row => String(row.authorUserId) !== ownUserId && !excluded.has(row.modelGroupId));
     const candidates = [...makePrintCandidates(rows, available.authors, task, random),
-      ...(task.makeAuthorQueue?.length ? makePrintCandidates(rows, available.authors, { ...task, makeAuthorQueue: [] }, random) : [])];
+      ...(task.makeAuthorQueue?.length ? makePrintCandidates(rows, available.authors, { ...task, makeAuthorQueue: [] }, random) : [])]
+      .sort((a,b) => ({priority:0,favorites:1,public:2})[groupOf(a.row)] - ({priority:0,favorites:1,public:2})[groupOf(b.row)]);
     for (const candidate of candidates) {
       assertActive?.();
       const row = candidate.row;
@@ -108,7 +114,8 @@ export async function startMakePrint(task, { config, catalog = readFavoritePrint
             deviceName: task.printerDeviceName, scheduleType: 'make', flowCursor: execution.recoveredSubmission ? task.flowCursor || 0 : (task.flowCursor || 0) + 1,
             ...(!execution.recoveredSubmission ? { lastFavoriteAuthorId: row.authorUserId, makeAuthorQueue: candidate.remainingAuthors,
               makeNextDuration: candidate.band === 'short' ? 'long' : 'short' } : {}),
-            makeSelection: { author: execution.flowSlicer?.author || row.author, modelGroupId: execution.flowSlicer?.modelGroupId || row.modelGroupId,
+            selectionDeferredAuthors,
+            makeSelection: { author: execution.flowSlicer?.author || row.author, authorUserId:row.authorUserId, modelGroupId: execution.flowSlicer?.modelGroupId || row.modelGroupId,
               durationBand: execution.recoveredSubmission ? 'recovered' : candidate.band, source, rating: 5 }, makeAccountUserId: ownUserId,
             ...(skippedCandidates.length ? { skippedCandidates, diagnostics: [...(execution.diagnostics || []), ...skippedCandidates.map(item => item.diagnostic)] } : {}) } };
       } catch (error) {
@@ -145,7 +152,7 @@ export async function startMakePrint(task, { config, catalog = readFavoritePrint
     if (result) return result;
     page = Math.max(1, Number(available.nextPage) || page + 1);
     await history.setCatalogPage(ownUserId, page);
-    if (available.end) throw Object.assign(flowError('MAKE_NO_DESIGNS', 'No hay diseños nuevos y compatibles para Make en el catálogo consultado.'), { technical: { skippedCandidates } });
+    if (available.end) throw Object.assign(flowError('MAKE_NO_DESIGNS', 'No hay diseños nuevos y compatibles para Make en el catálogo consultado.'), { technical: { skippedCandidates, selectionDeferredAuthors }, selectionDeferredAuthors });
   }
-  throw Object.assign(flowError('MAKE_CATALOG_SEARCH_PENDING', 'No se encontró un diseño nuevo en estas páginas. La siguiente ejecución continuará buscando en el catálogo sin repetir diseños.'), { technical: { skippedCandidates } });
+  throw Object.assign(flowError('MAKE_CATALOG_SEARCH_PENDING', 'No se encontró un diseño nuevo en estas páginas. La siguiente ejecución continuará buscando en el catálogo sin repetir diseños.'), { technical: { skippedCandidates, selectionDeferredAuthors }, selectionDeferredAuthors });
 }

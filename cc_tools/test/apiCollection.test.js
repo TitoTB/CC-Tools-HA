@@ -139,17 +139,17 @@ test('un fallo de consulta identifica diseño y endpoint antes de cualquier guar
   state.post = async (endpoint, body) => endpoint.endsWith('modelGroupDetail')
     ? { ok: false, code: 1, reason: 'API_ERROR', httpStatus: 200, message: 'Model detail unavailable' }
     : originalPost(endpoint, body);
-  await assert.rejects(runApiCollection(state.designs, '123', state), error => {
-    assert.equal(error.code, 'COLLECTION_READ_UNAVAILABLE');
-    assert.equal(error.design.title, state.designs[0].title);
-    const technical = JSON.parse(error.technical);
+  const result=await runApiCollection(state.designs, '123', state);
+    assert.equal(result.skipped,true);
+    const diagnostic=result.details.selectionDeferredAuthors[0].diagnostic;
+    assert.equal(diagnostic.code, 'COLLECTION_READ_UNAVAILABLE');
+    const technical = JSON.parse(diagnostic.technical);
+    assert.equal(technical.design.title, state.designs[0].title);
     assert.equal(technical.stage, 'model-detail');
     assert.equal(technical.requestedModelId, idA);
     assert.equal(technical.api.endpoint, '/api/cxy/v3/model/modelGroupDetail');
     assert.equal(technical.api.serverMessage, 'Model detail unavailable');
     assert.equal(technical.api.responseCode, 1);
-    return true;
-  });
   assert.equal(state.marks.length, 0);
   assert.ok(!state.calls.some(call => call.endpoint.endsWith('modelGroupCollection')));
 });

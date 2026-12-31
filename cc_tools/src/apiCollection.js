@@ -69,7 +69,18 @@ export async function runApiCollection(candidates, ownUserId, { markAction, pers
     const identity = await resolveIdentity(design);
     const id = identity.id;
     if (!id) { unresolved.push(identity.diagnostic); continue; }
-    const target = await read('/api/cxy/v3/model/modelGroupDetail', { id }, design);
+    let target;
+    try { target = await read('/api/cxy/v3/model/modelGroupDetail', { id }, design); }
+    catch(error) {
+      if(error.systemic || error.code!=='COLLECTION_READ_UNAVAILABLE') throw error;
+      details.retryableToday=true;
+      details.selectionDeferredAuthors ||= [];
+      const diagnostic={code:error.code,category:'technical',systemic:false,message:error.message,url:design.url,technical:error.technical};
+      details.diagnostics ||= [];
+      details.diagnostics.push(diagnostic);
+      details.selectionDeferredAuthors.push({userId:String(design.ownerUserId || design.favoriteProfileId || ''),name:design.author || '',code:error.code,diagnostic});
+      continue;
+    }
     const model = target?.groupItem;
     const modelId = String(model?.id || '');
     const owner = String(model?.userInfo?.userId || model?.userId || '');
@@ -122,6 +133,7 @@ export async function runApiCollection(candidates, ownUserId, { markAction, pers
     return result(true, 'Diseño añadido a la colección. Recompensa acreditada.');
   }
   if (details.alreadyApplied.length) return result(true, 'Los diseños comprobados ya estaban en la colección; se han registrado sin repetirlos.', { skipped: true });
+  if(details.selectionDeferredAuthors?.length) { details.retryableToday=true; return result(true,'Hay autores pendientes de reintento; sus diseños no se consideran agotados.',{skipped:true}); }
   const error = failure('COLLECTION_TARGET_NOT_VERIFIED', 'No se encontró un diseño descargado cuyo estado y propietario se pudieran comprobar. No se ha enviado ninguna acción.');
   if (unresolved.length) error.technical = JSON.stringify({ stage: 'model-identity', unresolved: unresolved.slice(0, 15) });
   throw error;

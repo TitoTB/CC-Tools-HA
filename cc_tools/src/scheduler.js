@@ -1,4 +1,5 @@
-import { appendRun, cleanupOldScreenshots, readConfig, readRuns, writeConfig } from './storage.js';
+import { appendRun, cleanupOldScreenshots, readConfig, readRuns, readDesigns, writeConfig } from './storage.js';
+import { selectionAudit } from './favoriteTaskPriority.js';
 import { runCrealityCheckin } from './crealityTask.js';
 import { runModelDownloads } from './modelDownloadTask.js';
 import { actionInfo, runModelAction } from './modelActionTask.js';
@@ -134,7 +135,7 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
     const status = result.skipped ? 'skipped' : result.success ? 'success' : 'failed';
     const message = formatRunMessage(taskId, status, result);
 
-    if (result.skipped && source === 'schedule') {
+    if (result.skipped && source === 'schedule' && !result.details?.selectionDeferredAuthors?.length) {
       const freshConfig = await readConfig();
       updateModelBoostState(freshConfig, taskId, result);
       updateNextRunAfterExecution(freshConfig.tasks[taskId], taskId, source, result);
@@ -961,6 +962,8 @@ async function appendExecutionError(taskId, source, startedAt, error, options = 
   });
   const details = {
     file: error.finishPrintFile || null,
+    ...(error.selectionOrigins?.length ? { selectionOrigins:error.selectionOrigins } : {}),
+    ...(error.selectionDeferredAuthors?.length ? { selectionDeferredAuthors:error.selectionDeferredAuthors } : {}),
     ...(typeof error.actionExecuted === 'boolean' ? { actionExecuted: error.actionExecuted } : {}),
     execution: error.execution || { channel: 'unknown', label: 'No determinado', fallbackUsed: false },
     failures: [{
@@ -1232,12 +1235,21 @@ export function delayPendingTaskPlan(taskConfig, taskId, delayedRunAt) {
   return taskConfig;
 }
 
-function executeTask(taskId, taskConfig, options, config) {
-  const ownershipOptions = { ...options, ownUserId: config.crealityProfile?.userId || '' };
+async function executeTask(taskId, taskConfig, options, config) {
+  const ownershipOptions = { ...options, config, selectionRuns: await readRuns(), ownUserId: config.crealityProfile?.userId || '' };
   if (taskId === 'madeToShine') return runMadeToShine(taskConfig, ownershipOptions);
   if (taskId === 'creality') return runCrealityCheckin({ ...options, timezone: taskConfig.timezone });
   const browserResult = async (promise) => {
-    const result = await promise;
+    let result;
+    try { result = await promise; }
+    catch (error) {
+      if (error.design) error.selectionOrigins = selectionAudit({ failures:[error.design] },config,await readDesigns());
+      throw error;
+    }
+    if (['modelDownloads','comments','modelBoosts','modelLikes','modelCollections'].includes(taskId) || result.details?.scheduleType === 'make') {
+      result.details ||= {};
+      result.details.selectionOrigins = selectionAudit(result.details,config,await readDesigns());
+    }
     if (result.skipped) return result;
     return { ...result, details: { ...result.details, execution: result.details?.execution || { channel: 'browser', label: 'Navegador (Playwright)', fallbackUsed: false } } };
   };
@@ -1253,7 +1265,7 @@ function executeTask(taskId, taskConfig, options, config) {
       ...taskConfig,
       ownUserId: ownershipOptions.ownUserId,
       executionSource: options.executionSource
-    }));
+    }, ownershipOptions));
   }
   if (taskId === 'modelLikes') return browserResult(runModelAction('like_model', taskConfig, ownershipOptions));
   if (taskId === 'modelCollections') return browserResult(runModelAction('add_to_collection', taskConfig, ownershipOptions));

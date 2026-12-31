@@ -41,6 +41,19 @@ function fixture() {
   return { options, starts, attempts, rated, calls, history, generalCalls };
 }
 
+test('Make exhausts priority authors before other favorites even when the persisted queue starts with an ordinary author',async()=>{
+  const f=fixture();
+  f.options.config.community={enabled:true,profiles:[{userId:'20',priority:true}]};
+  const result=await startMakePrint(task(),f.options);
+  assert.equal(f.starts[0].authorUserId,'20');
+  assert.equal(result.details.makeSelection.authorUserId,'20');
+  const second=await startMakePrint({...task(),makeAuthorQueue:result.details.makeAuthorQueue,lastFavoriteAuthorId:'20'},f.options);
+  assert.equal(f.starts[1].authorUserId,'20');
+  const third=await startMakePrint({...task(),makeAuthorQueue:second.details.makeAuthorQueue,lastFavoriteAuthorId:'20'},f.options);
+  assert.equal(f.starts[2].authorUserId,'10');
+  assert.equal(third.success,true);
+});
+
 test('Make records an invalid model archive and moves on without marking it as printed', async () => {
   const f=fixture(),execute=f.options.execute;
   f.options.execute=async(selection,device,options)=>{

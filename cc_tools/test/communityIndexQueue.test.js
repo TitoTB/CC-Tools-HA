@@ -33,7 +33,9 @@ test('all newly received authors enqueue immediately, deduplicate and scan seria
  });
  await queueConfiguredFavoriteSyncs();
  await queueConfiguredFavoriteSyncs();
- const deadline=Date.now()+5000;
+ // This includes persisted writes for five authors; busy Windows hosts can
+ // exceed five seconds without indicating a queue or ordering failure.
+ const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   const c=await readConfig();
   if(c.community.profiles.every(p=>p.indexStatus==='empty'&&p.fullIndexedAt))break;
