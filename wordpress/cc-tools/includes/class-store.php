@@ -29,7 +29,10 @@ class CC_Tools_Store {
             blocked tinyint NOT NULL DEFAULT 0,
             created bigint unsigned NOT NULL,
             last_seen bigint unsigned NOT NULL,
-            PRIMARY KEY  (user_id)
+            patreon_wp_user_id bigint unsigned NOT NULL DEFAULT 0,
+            patreon_special varchar(20) DEFAULT NULL,
+            PRIMARY KEY  (user_id),
+            UNIQUE KEY patreon_special (patreon_special)
         ) ENGINE=InnoDB $charset;");
         dbDelta("CREATE TABLE {$p}cc_tools_installations (
             installation_id varchar(36) NOT NULL,
@@ -57,7 +60,7 @@ class CC_Tools_Store {
                 throw new RuntimeException('CC Tools requires InnoDB tables.');
             }
         }
-        update_option('cc_tools_schema_version', CC_TOOLS_VERSION, false);
+        update_option('cc_tools_schema_version', CC_TOOLS_SCHEMA_VERSION, false);
     }
 
     private function query($sql) {
@@ -128,12 +131,16 @@ class CC_Tools_Store {
     }
 
     public function directory($now) {
-        $rows = $this->db->get_results($this->db->prepare("SELECT p.user_id,p.name,p.avatar_url,p.profile_url
+        $rows = $this->db->get_results($this->db->prepare("SELECT p.user_id,p.name,p.avatar_url,p.profile_url,p.patreon_wp_user_id,p.patreon_special
             FROM {$this->profiles} p WHERE p.enabled=1 AND p.blocked=0 AND EXISTS
             (SELECT 1 FROM {$this->installations} i WHERE i.user_id=p.user_id AND i.state='active' AND i.expires>%d)
             ORDER BY p.user_id ASC LIMIT 5001", $now), ARRAY_A);
         if ($this->db->last_error) { throw new RuntimeException('Community storage unavailable.'); }
-        return array_map(function ($p) { return array('userId' => $p['user_id'], 'name' => $p['name'], 'avatarUrl' => $p['avatar_url'], 'profileUrl' => $p['profile_url']); }, $rows);
+        $patreon = new CC_Tools_Patreon($this);
+        return array_map(function ($p) use ($patreon) {
+            return array('userId' => $p['user_id'], 'name' => $p['name'], 'avatarUrl' => $p['avatar_url'],
+                'profileUrl' => $p['profile_url'], 'priority' => $patreon->summary($p)['priority'] === true);
+        }, $rows);
     }
 
     public function expire($now) {
@@ -162,5 +169,25 @@ class CC_Tools_Store {
         $rows = $this->db->get_results($sql, ARRAY_A);
         if ($this->db->last_error) { throw new RuntimeException('Community storage unavailable.'); }
         return $rows;
+    }
+
+    public function admin_profile_links() {
+        $rows = $this->db->get_results("SELECT user_id,patreon_wp_user_id,patreon_special FROM {$this->profiles}", ARRAY_A);
+        if ($this->db->last_error) { throw new RuntimeException('Community storage unavailable.'); }
+        return $rows;
+    }
+
+    public function special_profile() {
+        $id = $this->db->get_var("SELECT user_id FROM {$this->profiles} WHERE patreon_special='aguacatec' LIMIT 1");
+        if ($this->db->last_error) { throw new RuntimeException('Community storage unavailable.'); }
+        return $id === null ? '' : (string) $id;
+    }
+
+    public function link_patreon($id, $wp_user_id, $special) {
+        if ($special === 'aguacatec') {
+            $this->query($this->db->prepare("UPDATE {$this->profiles} SET patreon_wp_user_id=0,patreon_special='aguacatec' WHERE user_id=%s", $id));
+        } else {
+            $this->query($this->db->prepare("UPDATE {$this->profiles} SET patreon_wp_user_id=%d,patreon_special=NULL WHERE user_id=%s", $wp_user_id, $id));
+        }
     }
 }

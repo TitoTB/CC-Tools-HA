@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CC Tools</title>
     <link rel="icon" type="image/png" href="assets/app-icon.png">
-    <link rel="stylesheet" href="assets/styles.css?v=1.0.72">
+    <link rel="stylesheet" href="assets/styles.css?v=1.0.73">
   </head>
   <body>
     <header class="topbar">
@@ -481,6 +481,12 @@
                 </div>
               </div>
               <p class="muted favorites-intro">Guarda los perfiles de tus diseñadores favoritos para seguir sus diseños y apoyar sus creaciones. Y si quieres hacer amig@s y estar entre los favoritos de otros usuarios, puedes unirte a <a href="https://t.me/aguacatec_es/13374" target="_blank" rel="noreferrer">nuestra comunidad de Telegram</a>.</p>
+              <aside class="favorites-hero-notice" aria-label="Prioridad de los miembros de Patreon">
+                <span class="favorites-hero-icon" aria-hidden="true">
+                  <svg viewBox="0 0 512 512"><!-- Font Awesome Free 7.3.1, Fonticons, Inc. (CC BY 4.0). https://fontawesome.com/license/free --><path fill="currentColor" d="M490 153.8c-.1-65.4-51-119-110.7-138.3-74.2-24-172-20.5-242.9 12.9-85.8 40.5-112.8 129.3-113.8 217.8-.8 72.8 6.4 264.4 114.6 265.8 80.3 1 92.3-102.5 129.5-152.3 26.4-35.5 60.5-45.5 102.4-55.9 72-17.8 121.1-74.7 121-150l-.1 0z"/></svg>
+                </span>
+                <p>En agradecimiento a su apoyo, los diseños de los Patreon &quot;<a href="https://www.patreon.com/cw/AguacaTEC" target="_blank" rel="noopener noreferrer">Aguacatec Hero</a>&quot; se priorizan en las tareas de CC Tools.</p>
+              </aside>
               <div class="favorite-profile-add">
                 <label for="favorite-profile-url">
                   <span>URL del perfil</span>
@@ -787,7 +793,7 @@
         </div>
         <p class="muted">Configura una ventana de tiempo, si quieres programar los impulsos sobre tus diseños favoritos.</p>
         <label class="boosts-favorites-only check-option">
-          <input id="boosts-favorites-only" type="checkbox" checked>
+          <input id="boosts-favorites-only" type="checkbox" checked disabled>
           <span>Impulsar solo a <a class="inline-settings-link favorite-settings-link" href="#settings-favorites">mis autores favoritos</a>.</span>
         </label>
         <div class="form-grid tool-config-grid checkin-window-grid">
@@ -1102,7 +1108,7 @@
     </div>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="assets/app.js?v=1.0.72" type="module"></script>
+    <script src="assets/app.js?v=1.0.73" type="module"></script>
     <div id="community-modal" class="modal" hidden>
       <div id="community-confetti" class="wizard-confetti" aria-hidden="true"></div>
       <section class="modal-card community-modal-card" role="dialog" aria-modal="true" aria-labelledby="community-title" aria-describedby="community-description">

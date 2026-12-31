@@ -391,6 +391,9 @@ label span {
 }
 
 .creality-user-avatar img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -400,6 +403,64 @@ label span {
   width: 19px;
   height: 19px;
   fill: currentColor;
+}
+
+#creality-user-avatar-fallback[hidden],
+.creality-user-avatar > img[hidden] {
+  display: none;
+}
+
+@property --profile-priority-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+/* Priority is confirmed by the community directory; the session LED remains
+   independent, above the avatar's upper-right corner. */
+.topbar .creality-user-avatar.has-profile-priority {
+  overflow: visible;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(#171b21, #171b21) padding-box,
+    conic-gradient(from var(--profile-priority-angle), #ff476e, #ffb22e, #f2ef55, #4cdb80, #40d6ec, #6976ff, #cf62f2, #ff476e) border-box;
+  animation: profile-priority-rainbow 6s linear infinite;
+}
+
+.topbar .creality-user-avatar.has-profile-priority > img {
+  border-radius: 50%;
+}
+
+.priority-patreon {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #000;
+  color: #fff;
+  pointer-events: none;
+}
+
+.priority-patreon[hidden] { display: none; }
+.topbar .creality-user-avatar .priority-patreon svg {
+  display: block;
+  width: 8px;
+  height: 8px;
+  fill: currentColor;
+}
+
+@keyframes profile-priority-rainbow {
+  from { --profile-priority-angle: 0deg; }
+  to { --profile-priority-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar .creality-user-avatar.has-profile-priority { animation: none; }
 }
 
 .creality-user-menu {
@@ -2998,6 +3059,78 @@ textarea {
 
 .favorites-intro {
   margin: -4px 0 20px;
+}
+
+.favorites-hero-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  margin: 0 0 22px;
+  padding: 14px;
+  border: 1px solid rgba(246, 201, 93, 0.25);
+  border-radius: 9px;
+  background: linear-gradient(110deg, #282419, #282436);
+  color: #e6dcc3;
+}
+
+.favorites-hero-notice::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  border-radius: 8px 0 0 8px;
+  background: repeating-linear-gradient(0deg, #ff647b 0px, #ffbe53 14px, #f9ef83 28px, #56d99f 42px, #61c5ed 56px, #a78bf0 70px, #ff647b 84px);
+  animation: favorites-hero-rainbow 7s linear infinite;
+  pointer-events: none;
+}
+
+.favorites-hero-notice p {
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.favorites-hero-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #000;
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(246, 201, 93, 0.25);
+}
+
+.favorites-hero-icon svg { width: 15px; height: 15px; }
+.favorites-hero-notice a {
+  color: #f6c95d;
+  font-weight: 750;
+  text-decoration: underline;
+  text-decoration-color: rgba(246, 201, 93, 0.48);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.favorites-hero-notice a:hover,
+.favorites-hero-notice a:focus-visible { text-decoration-color: currentColor; }
+
+@keyframes favorites-hero-rainbow {
+  from { background-position: 0 0; }
+  to { background-position: 0 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .favorites-hero-notice::before { animation: none; }
+}
+@media (max-width: 480px) {
+  .favorites-hero-notice { align-items: flex-start; padding: 14px 13px; }
+  .favorites-hero-notice p { font-size: 12px; }
+  .favorites-hero-icon { margin-top: 3px; }
 }
 
 .favorite-profile-add {

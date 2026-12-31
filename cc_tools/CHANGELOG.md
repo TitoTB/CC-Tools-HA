@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.73
+
+- Prioriza los candidatos aptos por grupos: autores con prioridad confirmada en WordPress, resto de autores favoritos y catálogo público cuando la tarea lo permite. Se aplica a descargas, me gusta, colecciones, comentarios y programación Make, con reparto entre autores dentro de cada grupo y conservando los límites diarios, la exclusión de diseños propios y las comprobaciones de acciones anteriores.
+- Reparte los boosts exclusivamente entre autores favoritos mediante rondas: elige al autor con menos impulsos registrados y, en empate, atiende primero al grupo prioritario. Dentro del autor elige los diseños menos impulsados. Los contadores persistidos incluyen las ejecuciones manuales de CC Tools y conservan el reparto tras reiniciar.
+- Resuelve por API los diseños prioritarios antes de elegir recomendaciones de otros autores para dar me gusta. Registra el origen del diseño en Logs y conserva los diagnósticos de los autores pendientes de reintento sin considerarlos agotados.
+- Aísla las consultas de catálogos de autores en Make para que un error de un perfil no oculte los candidatos válidos de los demás. Limita la concurrencia de consultas y mantiene las protecciones de identidad, duración, valoraciones previas y envíos inciertos.
+- Sincroniza el booleano de prioridad del directorio comunitario al actualizar y después con la cadencia diaria escalonada. Mantiene la compatibilidad con plugins WordPress anteriores que no proporcionan ese campo, sin atribuirles prioridad ni consultar continuamente.
+- Añade un borde arcoíris y un distintivo de Patreon exclusivamente al avatar superior de la cuenta conectada con prioridad. Mantiene separado el LED de sesión, corrige el icono SVG de respaldo que podía aparecer bajo la foto y utiliza un contorno fijo con colores animados, sin máscaras giratorias. Respeta las animaciones reducidas.
+- Añade el aviso informativo de Aguacatec Hero entre la introducción y la URL de Perfiles favoritos, con borde izquierdo arcoíris, fondo degradado y enlace de Patreon sin icono adicional. Incluye la frase «se priorizan en las tareas de CC Tools» y su traducción al inglés.
+- Incorpora el plugin WordPress CC Tools 0.1.4: vinculación administrativa de miembros de Patreon, estado del tier, prioridad de Aguacatec Hero activo y opción especial Aguacatec, contadores y acciones con iconos. Corrige las sugerencias por alias y muestra el correo de Patreon solo en el selector administrativo. El directorio exporta únicamente la prioridad calculada, sin correos ni datos de membresía.
+
 ## 1.0.72
 
 - Añade acceso mediante Ingress en un puerto interno exclusivo del Supervisor y conserva el puerto directo 8080 para la interfaz y la integración.

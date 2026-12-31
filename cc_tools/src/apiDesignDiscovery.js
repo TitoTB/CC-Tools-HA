@@ -2,8 +2,9 @@ import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { readCatalogCategoryFilter, catalogCategoryForModel } from './catalogCategories.js';
 import { hasApiCategoryMetadata, matchesApiFavorite as matchesFavorite, resolveApiDiscoveryFavorites } from './apiFavoriteResolution.js';
+import { orderTaskCandidates, selectionAuthorId } from './favoriteTaskPriority.js';
 
-export async function discoverApiDesigns({ limit, ownUserId, categories, previous, excluded, favorites = [], saveFiles, recordDesign, quarantine }) {
+export async function discoverApiDesigns({ limit, ownUserId, categories, previous, excluded, favorites = [], config, selectionRuns = [], preferFavorites = true, saveFiles, recordDesign, quarantine }) {
   if (!ownUserId) return { fallbackReason: 'API_OWNER_UNKNOWN' };
   const execution = { channel: 'api', label: 'API', fallbackUsed: false };
   const before = await apiProgress('Download Models');
@@ -31,9 +32,13 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
   const cloudUsedIds = new Set(cloudUsed.map((item) => String(item.id)));
   const alreadyApplied = [];
   const resolution = await resolveApiDiscoveryFavorites(pool, pendingFavorites, { requireCategory: categories.length > 0 });
-  if (resolution.unresolved.length) return { fallbackReason: 'API_FAVORITES_REQUIRE_RESOLUTION', fallbackContext: { reason: resolution.reason, unresolvedFavorites: resolution.unresolved.length } };
-  const ordered = orderApiDiscoveryModels(resolution.models, pendingFavorites);
-  for (const favorite of pendingFavorites) {
+  if (resolution.unresolved.length && !config) return { fallbackReason: 'API_FAVORITES_REQUIRE_RESOLUTION', fallbackContext: { reason: resolution.reason, unresolvedFavorites: resolution.unresolved.length } };
+  const deferredIds = new Set(resolution.unresolved.map(selectionAuthorId));
+  const selectionDeferredAuthors = [...deferredIds].filter(Boolean).map(userId => ({userId,code:resolution.reason || 'API_FAVORITES_REQUIRE_RESOLUTION'}));
+  const resolvedFavorites = pendingFavorites.filter(favorite => !deferredIds.has(selectionAuthorId(favorite)));
+  const ordered = orderApiDiscoveryModels(resolution.models.filter(model => !deferredIds.has(String(model.userInfo?.userId || model.userId || ''))), resolvedFavorites);
+  ordered.models = orderTaskCandidates(ordered.models.map(model => ({...model,ownerUserId:String(model.userInfo?.userId || model.userId || '')})),config,'',previous,{preferFavorites,runs:selectionRuns,taskId:'modelDownloads'});
+  for (const favorite of resolvedFavorites) {
     const model = ordered.models.find((item) => matchesFavorite(item, favorite));
     if (!model?.userInfo?.userId && !model?.userId) return { fallbackReason: 'API_FAVORITE_OWNER_UNKNOWN' };
     if (categories.length && !hasApiCategoryMetadata(model)) return { fallbackReason: 'API_FAVORITE_CATEGORY_UNKNOWN' };
@@ -78,12 +83,13 @@ export async function discoverApiDesigns({ limit, ownUserId, categories, previou
       if (lastReward.status !== 'credited' || downloaded.length >= limit) break;
     } catch (error) {
       await quarantine(candidate);
-      return { result: { success: false, message: 'Descarga API sin confirmar; no se repetirá automáticamente.', screenshots: [], details: { execution, downloaded, failures: [{ ...candidate, error: error.message }], rewardVerification: { status: 'unverified', before: progress } } } };
+      return { result: { success: false, message: 'Descarga API sin confirmar; no se repetirá automáticamente.', screenshots: [], details: { execution, selectionDeferredAuthors, downloaded, failures: [{ ...candidate, error: error.message }], rewardVerification: { status: 'unverified', before: progress } } } };
     }
   }
   if (!downloaded.length && alreadyApplied.length) return { result: { success: true, skipped: true, message: 'Los diseños verificables ya estaban descargados. Se registraron y se omitieron sin repetir la descarga.', screenshots: [], details: { execution, downloaded: [], alreadyApplied, failures: [] } } };
+  if (!downloaded.length && selectionDeferredAuthors.length) return { result:{success:true,skipped:true,message:'Hay autores pendientes de reintento; sus diseños no se consideran agotados.',screenshots:[],details:{execution,selectionDeferredAuthors,retryableToday:true,downloaded:[],failures:[]}} };
   if (!downloaded.length) return { fallbackReason: 'API_NO_VERIFIABLE_CANDIDATES' };
-  return { result: { success: lastReward?.status === 'credited', message: `Diseños descargados por API: ${downloaded.length}/${limit}.`, screenshots: [], details: { execution, downloaded, alreadyApplied, failures: [], rewardVerification: lastReward } } };
+  return { result: { success: lastReward?.status === 'credited', message: `Diseños descargados por API: ${downloaded.length}/${limit}.`, screenshots: [], details: { execution, selectionDeferredAuthors, downloaded, alreadyApplied, failures: [], rewardVerification: lastReward } } };
 }
 
 export function orderApiDiscoveryModels(models, favorites) {

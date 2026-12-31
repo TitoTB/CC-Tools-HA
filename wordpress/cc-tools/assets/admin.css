@@ -1,6 +1,45 @@
 .cc-tools h1 { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
 .cc-tools-logo { width: 48px; height: 48px; object-fit: contain; }
-.cc-tools-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+.cc-tools-avatar { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+.cc-tools-profile { display: flex; align-items: center; gap: 12px; }
+.cc-tools-profile-details { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cc-tools-profile-name { font-weight: 600; text-decoration: none; }
+.cc-tools-profile-id { font-size: 11px; color: #646970; }
+.cc-tools-avatar-placeholder { display: inline-flex; align-items: center; justify-content: center; background: #f0f0f1; color: #646970; }
 .cc-tools table { overflow-wrap: anywhere; }
-.cc-tools-actions form { display: inline-block; margin: 0 4px 6px 0; }
+.cc-tools-table th:not(:first-child), .cc-tools-table td:not(:first-child) { vertical-align: middle; text-align: center; }
+.cc-tools-table th:first-child { width: 30%; }
+.cc-tools-table td:nth-child(5), .cc-tools-table td:nth-child(6) { white-space: nowrap; }
+.cc-tools-actions-list { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 6px; }
+.cc-tools-actions form { display: flex; margin: 0; }
+.cc-tools-action { display: inline-flex; flex: 0 0 32px; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; line-height: 1; cursor: pointer; }
+.cc-tools-action .dashicons { display: block; width: 20px; height: 20px; font-size: 20px; line-height: 20px; }
+.cc-tools-action-activate, .cc-tools-action-unblock { color: #008a20; }
+.cc-tools-action-deactivate, .cc-tools-action-block { color: #b32d2e; }
+.cc-tools-action:hover { background: #f0f0f1; }
+.cc-tools-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cc-tools-action-patreon { color: #111; }
+.cc-tools-action-patreon img { display: block; width: 20px; height: 20px; object-fit: contain; }
+.cc-tools-priority { color: #646970; }
+.cc-tools-priority.is-priority { color: #008a20; font-weight: 600; }
+.cc-tools-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: 100%; margin: 0 0 20px; }
+.cc-tools-stat { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 18px 20px; background: #fff; border: 1px solid #c3c4c7; border-radius: 6px; }
+.cc-tools-stat span { color: #50575e; }
+.cc-tools-stat strong { font-size: 30px; line-height: 1; color: #1d2327; }
+.cc-tools-patreon-dialog { width: min(460px, calc(100vw - 48px)); max-height: 85vh; overflow-y: auto; padding: 24px; border: 1px solid #c3c4c7; border-radius: 8px; color: #1d2327; background: #fff; }
+.cc-tools-patreon-dialog::backdrop { background: rgba(0,0,0,.4); }
+.cc-tools-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.cc-tools-dialog-heading h2 { margin: 0; }
+.cc-tools-patreon-dialog label { display: block; margin-bottom: 6px; }
+.cc-tools-patreon-dialog input[type=search] { width: 100%; }
+#cc-tools-patreon-results { max-height: 240px; overflow-y: auto; margin: 8px 0; }
+.cc-tools-patreon-option { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px; border: 0; border-bottom: 1px solid #f0f0f1; background: transparent; text-align: left; cursor: pointer; }
+.cc-tools-patreon-option small { color: #646970; }
+.cc-tools-patreon-option .cc-tools-patreon-email { color: #1d2327; overflow-wrap: anywhere; }
+.cc-tools-patreon-option:hover, .cc-tools-patreon-option:focus-visible { background: #f0f6fc; }
+.cc-tools-patreon-option:disabled { opacity: .6; cursor: default; }
+.cc-tools-patreon-selected { font-weight: 600; overflow-wrap: anywhere; }
+.cc-tools-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+[data-patreon-message].is-error { color: #b32d2e; }
+@media (max-width: 600px) { .cc-tools-stats { grid-template-columns: 1fr 1fr; gap: 10px; } .cc-tools-stat { padding: 14px; } }
 .cc-tools-pagination { display: flex; align-items: center; gap: 8px; margin-top: 16px; }

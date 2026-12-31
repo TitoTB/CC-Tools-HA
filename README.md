@@ -13,6 +13,16 @@ CC Tools es una herramienta diseñada, en conjunto con [esta integración](https
 - Programar notificaciones de Telegram que te avisen de los eventos importantes.
 - Exponer ciertas entidades en Home Assistant, para usarlas en tus notificaciones, paneles y automatizaciones.
 
+## Novedades de 1.0.73
+
+Con la búsqueda entre favoritos activada, **descargas, me gusta, colecciones y comentarios** atienden primero los diseños aptos de **autores con prioridad**, después los de los **demás favoritos** y finalmente los candidatos del catálogo público que cumplan los requisitos de cada tarea. **Make** aplica el mismo orden sin repetir diseños valorados o reservados. Colecciones y comentarios conservan el requisito de descarga previa. Los límites diarios y la exclusión de diseños propios se mantienen.
+
+Los **boosts se reparten exclusivamente entre autores favoritos**: recibe el siguiente turno el autor con menos impulsos registrados y, en empate, se atiende primero al grupo prioritario. Dentro del autor se eligen sus diseños menos impulsados. Las ejecuciones manuales de CC Tools cuentan en el reparto y los contadores se conservan tras reiniciar. Los impulsos realizados fuera de CC Tools no se contabilizan si no están registrados.
+
+La prioridad procede del **plugin WordPress CC Tools 0.1.4**, que reutiliza las membresías sincronizadas por Miembros/Patreon Connect: Aguacatec Hero activo o la vinculación especial Aguacatec. El directorio transmite únicamente el booleano de prioridad, sin correos ni datos de membresía. Un plugin anterior que no envíe ese campo sigue siendo compatible y no atribuye prioridad.
+
+Solo el **avatar superior de la cuenta conectada con prioridad** muestra el borde arcoíris y el distintivo de Patreon; los avatares de Favoritos conservan su aspecto normal. En Ajustes > Favoritos aparece el aviso de agradecimiento con el enlace a [Aguacatec Hero](https://www.patreon.com/cw/AguacaTEC). Los logs identifican el grupo de origen y los autores pendientes de reintento.
+
 ## Novedades de 1.0.65
 
 ### Perfiles de impresión y Make

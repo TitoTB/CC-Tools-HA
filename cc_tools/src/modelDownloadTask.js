@@ -9,6 +9,7 @@ import {
   cleanupTemporaryDownloads,
   excludeModelCandidate,
   readDesigns,
+  readConfig,
   readExcludedDesigns,
   scheduleTemporaryCleanup,
   tempDownloadsDir
@@ -36,6 +37,7 @@ import {
 } from './incentiveTasks.js';
 import { isOwnModel, normalizeModelOwnership, readModelOwnership } from './modelOwnership.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
+import { orderTaskCandidates } from './favoriteTaskPriority.js';
 import { apiPost } from './apiSession.js';
 import { apiProgress, apiRewardAfter } from './apiRewards.js';
 import { discoverApiDesigns } from './apiDesignDiscovery.js';
@@ -60,6 +62,7 @@ const CATALOG_SORTS = [
 ];
 
 export async function runModelDownloads(taskConfig = {}, options = {}) {
+  const selectionConfig = options.config || await readConfig();
   const dailyLimit = options.test || options.single ? 1 : clamp(Number(taskConfig.dailyLimit), 0, 10, 1);
   const minIntervalMinutes = clamp(Number(taskConfig.minIntervalMinutes), 10, 1440, 10);
   const catalogCategories = normalizeCatalogCategories(taskConfig.catalogCategories);
@@ -81,7 +84,8 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
   const apiDiscovery = await discoverApiDesigns({
     limit: dailyLimit, ownUserId: options.ownUserId, categories: catalogCategories,
     previous: apiPrevious, excluded: await readExcludedDesigns(),
-    favorites: selectPriorityDownloadCandidates(apiPrevious, taskConfig.prioritizeFavorites, options.ownUserId),
+    config:selectionConfig, selectionRuns:options.selectionRuns, preferFavorites:taskConfig.prioritizeFavorites !== false,
+    favorites: selectPriorityDownloadCandidates(apiPrevious, taskConfig.prioritizeFavorites, options.ownUserId, selectionConfig, options.selectionRuns),
     saveFiles: (urls, title) => persistSignedDownloads(urls, batchDir, title),
     recordDesign: async (design) => (await appendDesign(design)).record,
     quarantine: (design) => excludeModelCandidate(design, 'api_download_requires_review')
@@ -94,7 +98,7 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
   if (dailyLimit === 1 && options.ownUserId && !catalogCategories.length) {
     const previous = await readDesigns();
     const excluded = buildSeenModels(await readExcludedDesigns());
-    const candidate = selectPriorityDownloadCandidates(previous, taskConfig.prioritizeFavorites, options.ownUserId)
+    const candidate = selectPriorityDownloadCandidates(previous, taskConfig.prioritizeFavorites, options.ownUserId, selectionConfig, options.selectionRuns)
       .find((item) => /^[a-f0-9]{24}$/i.test(String(item.modelGroupId || '')) && item.indexedOnly === true && !item.downloadVerified && item.isPay === false && item.isCommercial === false && item.ownerUserId && String(item.ownerUserId) !== String(options.ownUserId) && !hasSeenModel(excluded, modelIdentity(item.url)));
     if (candidate) {
       const before = await apiProgress(DOWNLOAD_INCENTIVE_TITLE);
@@ -144,7 +148,7 @@ export async function runModelDownloads(taskConfig = {}, options = {}) {
         const candidates = selectPriorityDownloadCandidates(
           previousDesigns,
           taskConfig.prioritizeFavorites,
-          options.ownUserId
+          options.ownUserId, selectionConfig, options.selectionRuns
         );
         const candidateTarget = Math.max(dailyLimit * 8, 40);
         for (const candidate of candidates) {
@@ -603,11 +607,12 @@ export function normalizeCatalogCategories(values = []) {
     .filter((value) => allowed.has(value))));
 }
 
-export function selectPriorityDownloadCandidates(designs = [], prioritizeFavorites = true, ownUserId = '') {
+export function selectPriorityDownloadCandidates(designs = [], prioritizeFavorites = true, ownUserId = '', config, runs = []) {
   if (prioritizeFavorites === false) return [];
-  return selectFavoriteCandidates(designs, '', ownUserId)
+  const candidates = selectFavoriteCandidates(designs, '', ownUserId)
     .filter((design) => design.indexedOnly === true)
     .map((design) => ({ ...design, source: 'favorite' }));
+  return orderTaskCandidates(candidates, config, '', designs, { runs, taskId:'modelDownloads' });
 }
 
 async function downloadModel(page, candidate, batchDir, observer, ownUserId = '') {

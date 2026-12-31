@@ -9,7 +9,8 @@ import {
 } from './crealityDiagnostics.js';
 import { forwardAuthenticationHeaders } from './finishPrintDiscovery.js';
 import { readPointsSummary } from './pointsCounter.js';
-import { markDesignBoosted, readDesigns, readRuns, updateDesignOwnership, updateDesignMetadata } from './storage.js';
+import { markDesignBoosted, readDesigns, readRuns, readConfig, updateDesignOwnership, updateDesignMetadata } from './storage.js';
+import { orderBoostRounds } from './favoriteTaskPriority.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { readApiBoostAvailability } from './apiBoostAvailability.js';
 import { tryApiBoost } from './apiBoost.js';
@@ -25,15 +26,18 @@ const COMMENT_URL = 'https://www.crealitycloud.com/api/cxy/comment/postComment';
 const MAX_BOOST_CANDIDATES_PER_RUN = 3;
 export const BOOST_BUTTON_LABEL_PATTERN = /^(?:Impulso|Impulsar(?: de nuevo| nuevamente)?|Volver a impulsar|Boost(?: again)?|Boost it again)$/i;
 
-export async function runModelBoost(taskConfig = {}) {
-  const designs = selectBoostCandidates(
-    await readDesigns(),
+export async function runModelBoost(taskConfig = {}, options = {}) {
+  const config = options.config || await readConfig();
+  const allDesigns = await readDesigns();
+  const eligible = selectBoostCandidates(
+    allDesigns,
     taskConfig.ownUserId,
-    taskConfig.favoriteOnly !== false
+    true
   );
+  const runs = await readRuns();
+  const designs = orderBoostRounds(eligible, allDesigns, config, runs);
   if (!designs.length) return skipped('No hay modelos descargados aptos para impulsar.');
 
-  const runs = await readRuns();
   const alreadyUsedToday = boostConsumedToday(runs, taskConfig.timezone)
     || designs.some((design) => isToday(design.boostLastAt, taskConfig.timezone));
   const executionSource = taskConfig.executionSource === 'manual' ? 'manual' : 'schedule';
@@ -43,7 +47,7 @@ export async function runModelBoost(taskConfig = {}) {
       executionSource
     });
   }
-  const candidates = boostCandidatesForRun(designs, runs, taskConfig.timezone);
+  const candidates = designs.slice(0, MAX_BOOST_CANDIDATES_PER_RUN);
 
   const apiTrace = {};
   const apiBoost = await tryApiBoost(candidates, taskConfig.ownUserId, {

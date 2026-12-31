@@ -3,7 +3,8 @@ import path from 'path';
 import { withAutomationBrowser } from './browserManager.js';
 import { captureDiagnosticScreenshot, diagnoseTaskError, failureFromDiagnostic, inspectCrealityPageWithChallengeRecovery, observeCrealityPage } from './crealityDiagnostics.js';
 import { readIncentiveProgress, waitForIncentiveProgress } from './incentiveTasks.js';
-import { commentImagesDir, markDesignCommentUnavailable, markDesignCommented, readDesigns, readRuns, updateDesignOwnership } from './storage.js';
+import { commentImagesDir, markDesignCommentUnavailable, markDesignCommented, readDesigns, readRuns, readConfig, updateDesignOwnership } from './storage.js';
+import { orderTaskCandidates } from './favoriteTaskPriority.js';
 import { isOwnModel, readModelOwnership } from './modelOwnership.js';
 import { selectFavoriteCandidates } from './favoriteModelIndex.js';
 import { apiPost } from './apiSession.js';
@@ -32,6 +33,7 @@ const INCENTIVES = {
 };
 
 export async function runModelComment(taskConfig = {}, options = {}) {
+  const selectionConfig = options.config || await readConfig();
   const entries = normalizeComments(taskConfig.comments).filter((entry) => entry.enabled);
   const allDesigns = await readDesigns();
   const designs = eligibleCommentDesigns(allDesigns, options.ownUserId);
@@ -64,7 +66,7 @@ export async function runModelComment(taskConfig = {}, options = {}) {
       { status: 'already_completed', before, after: before }, { actionExecuted:false, commentKind:kind,
         accountId:String(options.ownUserId), execution: { channel: 'api', label: 'API', fallbackUsed: false } });
     if (before && !before.completed) {
-      const ordered = prioritizedCommentCandidates(designs, allDesigns, taskConfig.prioritizeFavorites !== false);
+      const ordered = prioritizedCommentCandidates(designs, allDesigns, taskConfig.prioritizeFavorites !== false, Math.random, selectionConfig, runs);
       for (const candidate of ordered) {
         if (!candidate.ownerUserId || String(candidate.ownerUserId) === String(options.ownUserId)) { fallbackReason = 'API_MODEL_OWNER_UNAVAILABLE'; continue; }
         const modelId = String(candidate.modelGroupId || '');
@@ -146,7 +148,7 @@ export async function runModelComment(taskConfig = {}, options = {}) {
       const candidates = prioritizedCommentCandidates(
         designs,
         allDesigns,
-        taskConfig.prioritizeFavorites !== false
+        taskConfig.prioritizeFavorites !== false, Math.random, selectionConfig, runs
       );
       while (candidates.length) {
         const candidate = candidates.shift();
@@ -254,14 +256,14 @@ export function eligibleCommentDesigns(designs = [], ownUserId = '') {
     && !isOwnModel(design, ownUserId));
 }
 
-export function prioritizedCommentCandidates(designs = [], allDesigns = designs, prioritizeFavorites = true, random = Math.random) {
+export function prioritizedCommentCandidates(designs = [], allDesigns = designs, prioritizeFavorites = true, random = Math.random, config, runs = []) {
   if (!prioritizeFavorites) return shuffle(designs, random);
   const eligibleIds = new Set(designs.map((design) => design.id));
   const favorites = selectFavoriteCandidates(allDesigns, 'commentCompleted')
     .filter((design) => eligibleIds.has(design.id));
   const favoriteIds = new Set(favorites.map((design) => design.id));
   const catalog = shuffle(designs.filter((design) => !favoriteIds.has(design.id)), random);
-  return [...favorites, ...catalog];
+  return orderTaskCandidates([...favorites, ...catalog], config, 'commentCompleted', allDesigns, { runs, taskId:'comments' });
 }
 
 function shuffle(values = [], random = Math.random) {

@@ -1,5 +1,15 @@
 // CC Tools interface messages. Keys are the original Spanish text.
 export const english = {
+  "Prioridad de los miembros de Patreon": "Priority for Patreon members",
+  "En agradecimiento a su apoyo, los diseños de los Patreon \"": "As a thank-you for their support, designs by \"",
+  "\" se priorizan en las tareas de CC Tools.": "\" Patreon members are prioritized in CC Tools tasks.",
+  "Hay autores pendientes de reintento; sus diseños no se consideran agotados.": "Some authors are pending retry; their designs are not considered exhausted.",
+  "Autores con prioridad": "Priority authors",
+  "Otros autores favoritos": "Other favorite authors",
+  "Catálogo público": "Public catalog",
+  "Origen del diseño": "Design source",
+  "Autores con reintento pendiente": "Authors pending retry",
+  "Miembro con prioridad": "Priority member",
   "El progreso diario de comentarios ya está completado. Sincronizado con Creality Cloud; no se publicó otro comentario.": "Daily comment progress is already complete. Synchronized with Creality Cloud; no additional comment was posted.",
   "La recompensa diaria \"{0}\" ya estaba completada. Progreso diario confirmado por Creality Cloud; no se publicó otro comentario.": "Daily reward \"{0}\" was already completed. Daily progress confirmed by Creality Cloud; no additional comment was posted.",
   "Catálogo de impresión": "Print catalog",

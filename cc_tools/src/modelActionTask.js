@@ -1,4 +1,6 @@
-import { appendDesign, readDesigns, updateDesignAction, updateDesignOwnership, updateDesignMetadata } from './storage.js';
+import { appendDesign, readDesigns, readConfig, updateDesignAction, updateDesignOwnership, updateDesignMetadata } from './storage.js';
+import { orderTaskCandidates } from './favoriteTaskPriority.js';
+import { createApiModelIdentityResolver } from './apiModelIdentity.js';
 import { withAutomationBrowser } from './browserManager.js';
 import {
   captureDiagnosticImage,
@@ -50,25 +52,38 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
   if (!action) throw new Error(`Acción desconocida: ${actionKey}`);
 
   const designs = await readDesigns();
-  const candidates = chooseCandidates(
+  const config = options.config || await readConfig();
+  const candidates = orderTaskCandidates(chooseCandidates(
     designs,
     action.completedField,
     action.actionStateField,
     options.ownUserId,
     taskConfig.prioritizeFavorites !== false,
     Math.random
-  );
+  ), config, action.completedField, designs, { preferFavorites: taskConfig.prioritizeFavorites !== false, runs:options.selectionRuns, taskId:action.taskId });
 
   if (actionKey === 'add_to_collection') {
-    return runCollectionWithSession(candidates.filter((design) => design.indexedOnly !== true), options.ownUserId, {
+    return runCollectionWithSession(candidates.filter(design => design.indexedOnly !== true), options.ownUserId, {
       markAction: updateDesignAction,
       persistIdentity: (id, metadata) => updateDesignMetadata(id, metadata, options.ownUserId),
       bootstrap: (callback) => withAutomationBrowser({}, callback)
     });
   }
   const apiTrace = { fallbackReason: 'API_NO_VERIFIABLE_CANDIDATE' };
-  const apiResult = await tryApiLike(candidates, actionKey, action.incentiveTitle, options.ownUserId, apiTrace);
-  if (apiResult) return apiResult;
+  let apiResult = await tryApiLike(candidates, actionKey, action.incentiveTitle, options.ownUserId, apiTrace);
+  if ((!apiResult || apiResult.skipped && apiResult.details?.rewardVerification?.status!=='already_completed') && options.ownUserId) {
+    const extra = await publicActionCandidates(action,options.ownUserId,config,options.selectionRuns,taskConfig.prioritizeFavorites !== false);
+    if(extra.length) {
+      const previousApplied=apiResult?.details?.alreadyApplied || apiTrace.alreadyApplied || [];
+      apiResult=await tryApiLike(extra,actionKey,action.incentiveTitle,options.ownUserId,apiTrace);
+      if(apiResult) apiResult.details.alreadyApplied=[...previousApplied,...(apiResult.details.alreadyApplied || [])];
+    }
+  }
+  if (apiResult) {
+    apiResult.details ||= {};
+    apiResult.details.selectionDeferredAuthors = apiTrace.deferredAuthors || [];
+    return apiResult;
+  }
 
   const failures = [];
   const acted = [];
@@ -312,6 +327,24 @@ export async function runModelAction(actionKey, taskConfig = {}, options = {}) {
   });
 }
 
+async function publicActionCandidates(action,ownUserId,config,runs,preferFavorites) {
+  const response = await apiPost('/api/cxy/v3/model/recommendv4',{limit:100,isFree:true});
+  if(!response.ok || !Array.isArray(response.result?.list)) return [];
+  const previous=await readDesigns(), candidates=[];
+  for(const entry of response.result.list) {
+    const model=entry.model || entry, owner=String(model.userInfo?.userId || model.userId || ''), id=String(model.id || '');
+    if(!/^[a-f0-9]{24}$/i.test(id) || !owner || owner===String(ownUserId) || model.isPay || model.isCommercial) continue;
+    const known=previous.find(p=>String(p.modelGroupId)===id);
+    if(known && (known[action.completedField] || ['ambiguous','credited','applied_uncredited','already_applied'].includes(known[action.actionStateField]))) continue;
+    const alias=String(model.urlAlias || id);
+    const {record}=await appendDesign({modelGroupId:id,title:String(model.groupName || model.name || id),ownerUserId:owner,
+      author:String(model.userInfo?.nickName || ''),url:`https://www.crealitycloud.com/es/model-detail/${encodeURIComponent(alias)}`,
+      indexedOnly:known ? known.indexedOnly : true,source:known?.source || 'catalog'});
+    candidates.push(record);
+  }
+  return orderTaskCandidates(candidates,config,action.completedField,previous,{preferFavorites,runs,taskId:action.taskId});
+}
+
 async function tryApiLike(candidates, actionKey, title, ownUserId, trace) {
   if (!candidates.length || !ownUserId) { trace.fallbackReason = 'API_CANDIDATES_OR_USER_MISSING'; return null; }
   const beforeResponse = await apiPost('/api/cxy/v2/task/taskResponse', { page: 1, pageSize: 100, rewardType: 1 });
@@ -330,6 +363,23 @@ async function tryApiLike(candidates, actionKey, title, ownUserId, trace) {
     selected = selectApiLikeCandidate(candidates, models, ownUserId);
     if (used.result.list.length < 100) break;
   }
+  // Recommendation presence must not let a lower-ranked author jump the queue.
+  // Resolve every earlier candidate before selecting a later recommendation.
+  const resolveIdentity = createApiModelIdentityResolver({ post:apiPost, persistIdentity:(id,metadata)=>updateDesignMetadata(id,metadata,ownUserId) });
+  const chosenIndex = selected ? candidates.indexOf(selected.candidate) : candidates.length;
+  for (const candidate of candidates.slice(0,chosenIndex)) {
+    if (models.some(model => selectApiLikeCandidate([candidate],[{ ...model,isLike:false }],ownUserId))) continue;
+    const identity = await resolveIdentity(candidate);
+    if (!identity.id) continue;
+    const detail = await apiPost('/api/cxy/v3/model/modelGroupDetail',{id:identity.id});
+    if (detail.ok && detail.result?.groupItem) models.push(detail.result.groupItem);
+    else {
+      trace.deferredAuthors ||= [];
+      trace.deferredAuthors.push({userId:candidate.ownerUserId || candidate.favoriteProfileId || '',name:candidate.author || '',code:detail.reason || 'API_MODEL_UNAVAILABLE'});
+    }
+    if (selectApiLikeCandidate([candidate],models,ownUserId)) break;
+  }
+  selected = selectApiLikeCandidate(candidates,models,ownUserId);
   const alreadyApplied = [];
   const likedModels = models.filter((item) => item.isLike === true).map((item) => ({ ...item, isLike: false }));
   for (const candidate of [...candidates]) {
