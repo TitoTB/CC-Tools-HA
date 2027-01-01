@@ -9,8 +9,6 @@ CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/C
 - Join the optional community directory to discover and support other designers.
 - Expose information through the Home Assistant integration for dashboards, notifications and automations.
 
-CC Tools uses the Creality Cloud API first, with browser access for initial sign-in, interactive verification and supported fallback operations. Logs show the execution channel, whether the action ran and whether its points were verified.
-
 ## Requirements
 
 - Home Assistant OS or an installation with Supervisor.
