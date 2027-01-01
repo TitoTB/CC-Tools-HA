@@ -25,10 +25,6 @@ CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/C
 7. Start the app and select **Open Web UI**.
 8. Complete the setup wizard and sign in to Creality Cloud using the remote browser.
 
-**Open Web UI** uses Home Assistant Ingress, including when you access Home Assistant remotely. Enable **Show in sidebar** for convenient access. Direct access through port **8080** remains available, subject to your port mapping. The remote browser works through both access methods.
-
-Update existing installations from the same app page. Configuration, session data and history are retained. For version-specific changes, see the [changelog](cc_tools/CHANGELOG.md) and [release notes](https://github.com/TitoTB/CC-Tools-HA/releases).
-
 ## Account and language
 
 Enable **Settings > Session > Creality Cloud > Automatic sign-in** to allow session recovery using your remembered account. Open and close the remote browser once with that account. If the remembered account has expired or requires verification, use the browser to sign in again.
