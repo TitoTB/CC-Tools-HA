@@ -6,10 +6,6 @@ Connect Creality Cloud to Home Assistant to manage your printing activities and 
 
 [Creality Cloud](https://www.crealitycloud.com/) is Creality's design repository and part of its 3D printing ecosystem. It lets you print your own models or those shared by other designers, and earn points through uploads and other activities that can be redeemed for 3D printing products.
 
-Related video: **Get a 3D printer for free** (in Spanish).
-
-[![Companion video about Creality Cloud rewards and community participation](https://aguacatec.es/wp-content/uploads/2026/09/2x02-Consigue-una-impresora-3D-Gratis.jpg)](https://aguacatec.es/academia/2x02-consigue-una-impresora-3d-gratis/)
-
 CC Tools and the [Creality Cloud integration](https://github.com/TitoTB/Creality-Cloud-HA) let you:
 
 - Run or schedule activities that can earn points.
