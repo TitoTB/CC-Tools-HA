@@ -25,40 +25,6 @@ CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/C
 7. Start the app and select **Open Web UI**.
 8. Complete the setup wizard and sign in to Creality Cloud using the remote browser.
 
-## Favorites, community and priority
-
-Save designers under **Settings > Favorites**. With favorite-first search enabled, downloads, likes, collections and comments consider eligible designs from priority authors first, then other favorites, then the public catalog where the task allows it. Make follows the same group order. Collections and comments still require a previous download. Daily limits and the exclusion of your own designs apply throughout.
-
-Boosts are shared only among favorite authors. The next turn goes to the author with the fewest recorded boosts; priority breaks ties between authors. Within an author's catalog, designs with fewer boosts are selected first. Manual boosts performed through CC Tools count toward this distribution, and counters persist after restarting. Boosts performed outside CC Tools count only if recorded.
-
-### Join the community
-
-The header heart opens **Join the community**. Enabling **Share my profile** registers your connected Creality account in the Aguacatec directory and enables favorite-first preferences in the five tools that use them. It does not enable the tasks themselves. Disabling one of those preferences and accepting the warning immediately leaves the community locally.
-
-The **Community** card groups directory profiles without adding duplicate favorite cards. Its statistics include your own profile; activities exclude it. Directory updates are staggered daily, and new authors enter a background indexing queue. Other members receive membership changes when they synchronize. Membership expires after 30 days without renewal. Creality cookies, passwords and session tokens are never sent to WordPress.
-
-The [CC Tools WordPress plugin](wordpress/cc-tools/README.md), available as a release attachment, provides directory administration, membership controls and blocking without creating WordPress users. Initial registration trusts the identity reported by the client; it does not independently prove profile ownership against modified clients.
-
-### Automatic following
-
-Authorize automatic following under **Settings > Session > Profile following** or through the second community toggle. It is disabled by default and requires confirmation of the connected account.
-
-When enabled, CC Tools follows Aguacatec and, if you share your profile, current and new community members. It checks existing follow relationships first and excludes your own account. Authorization belongs to the connected account; switching accounts requires new authorization. Disabling the option stops future follow actions but does not unfollow anyone.
-
-### Patreon priority
-
-Priority is provided by the WordPress plugin for active **Aguacatec Hero** members or the special Aguacatec association. Only the calculated priority flag is shared with CC Tools; email addresses and membership details are not included. Older directory plugins without that flag remain compatible and do not assign priority.
-
-The connected account's header avatar displays a rainbow border and Patreon badge when it has priority. Favorite profile avatars retain their normal appearance. Learn more about [Aguacatec Hero](https://www.patreon.com/cw/AguacaTEC).
-
-## Made to Shine
-
-The Made to Shine card schedules creator and design votes for the Creality Cloud Awards 2026 event. It selects candidates randomly each round, respects existing votes and automatically enters available draws, up to two per day. The counter shows completed draws out of two.
-
-The task is disabled by default. Enable it and configure the voting groups and time window. The default window is 08:00–22:00 in the configured time zone. Event rounds and ticket expiration follow UTC+8. The card hides on January 8, 2027, in the configured time zone, and actions stop when Creality closes the event.
-
-Execution and error notifications can be configured under **Settings > Notifications**. Prizes are retained in logs. Attempts are saved per account before submission to avoid repeating votes or draws with unconfirmed outcomes. Tickets and storage prizes are not reported as credited points.
-
 ## Support
 
 For questions, bug reports and suggestions, visit the [Aguacatec community on Telegram](https://t.me/aguacatec_en/41) or open a [GitHub issue](https://github.com/TitoTB/CC-Tools-HA/issues).
