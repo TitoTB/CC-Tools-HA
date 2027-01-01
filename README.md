@@ -1,96 +1,106 @@
-# CC Tools para Home Assistant
+# CC Tools for Home Assistant
 
-CC Tools es una herramienta diseñada, en conjunto con [esta integración](https://github.com/TitoTB/Creality-Cloud-HA), para interactuar con Creality Cloud desde Home Assistant, permitiendo:
+CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/Creality-Cloud-HA) to bring Creality Cloud tasks, printing and activity tracking into Home Assistant.
 
-- Realizar o programar tareas que te otorgan puntos.
-- Crear una programación de impresiones para tu granja de impresión 3D.
-- Apoyar a tus diseñadores favoritos con comentarios, likes e impulsos.
-- Guardar diseños descargados en tu colección de Creality Cloud, manualmente o con una programación.
-- Acceder fácilmente a los apartados más importantes de Creality Cloud.
-- Hacer un seguimiento de los diseños con los que interactúas.
-- Hacer un seguimiento de los puntos que has conseguido.
-- Programar el intercambio de puntos por premios, y hacer un seguimiento del pedido.
-- Programar notificaciones de Telegram que te avisen de los eventos importantes.
-- Exponer ciertas entidades en Home Assistant, para usarlas en tus notificaciones, paneles y automatizaciones.
+- Run or schedule activities that can earn points: check-ins, design downloads, likes, collections, comments and boosts.
+- Schedule prints from your G-code library or compatible printing profiles from your favorite designers.
+- Track designs, completed activities, ratings, points and reward orders.
+- Schedule point redemptions and receive Telegram notifications.
+- Join the optional community directory to discover and support other designers.
+- Expose information through the Home Assistant integration for dashboards, notifications and automations.
 
-## Novedades de 1.0.73
+CC Tools uses the Creality Cloud API first, with browser access for initial sign-in, interactive verification and supported fallback operations. Logs show the execution channel, whether the action ran and whether its points were verified.
 
-Con la búsqueda entre favoritos activada, **descargas, me gusta, colecciones y comentarios** atienden primero los diseños aptos de **autores con prioridad**, después los de los **demás favoritos** y finalmente los candidatos del catálogo público que cumplan los requisitos de cada tarea. **Make** aplica el mismo orden sin repetir diseños valorados o reservados. Colecciones y comentarios conservan el requisito de descarga previa. Los límites diarios y la exclusión de diseños propios se mantienen.
+## Requirements
 
-Los **boosts se reparten exclusivamente entre autores favoritos**: recibe el siguiente turno el autor con menos impulsos registrados y, en empate, se atiende primero al grupo prioritario. Dentro del autor se eligen sus diseños menos impulsados. Las ejecuciones manuales de CC Tools cuentan en el reparto y los contadores se conservan tras reiniciar. Los impulsos realizados fuera de CC Tools no se contabilizan si no están registrados.
+- Home Assistant OS or an installation with Supervisor.
+- An `amd64` or `aarch64` system.
+- A Creality Cloud account.
 
-La prioridad procede del **plugin WordPress CC Tools 0.1.4**, que reutiliza las membresías sincronizadas por Miembros/Patreon Connect: Aguacatec Hero activo o la vinculación especial Aguacatec. El directorio transmite únicamente el booleano de prioridad, sin correos ni datos de membresía. Un plugin anterior que no envíe ese campo sigue siendo compatible y no atribuye prioridad.
+## Installation
 
-Solo el **avatar superior de la cuenta conectada con prioridad** muestra el borde arcoíris y el distintivo de Patreon; los avatares de Favoritos conservan su aspecto normal. En Ajustes > Favoritos aparece el aviso de agradecimiento con el enlace a [Aguacatec Hero](https://www.patreon.com/cw/AguacaTEC). Los logs identifican el grupo de origen y los autores pendientes de reintento.
-
-## Novedades de 1.0.65
-
-### Perfiles de impresión y Make
-
-En **Mis impresoras** y **Programar impresiones** puedes alternar entre **Biblioteca**, con tus G-code, y **Favoritos**, con perfiles compatibles seleccionados desde el catálogo del corazón amarillo. La impresión desde perfiles utiliza FlowSlicer por API. Esta primera implementación admite **Ender-3 V3 (F001), boquilla de 0,4 mm y PLA**. Las demás impresoras conservan la impresión desde la biblioteca.
-
-El corazón de la barra de **Programar impresiones** crea una **Programación Make**. Busca primero entre autores favoritos y después en el catálogo general, excluye tus propios diseños y los que ya has valorado, alterna autores y duraciones y comprueba que la bandeja dure **más de 15 y menos de 90 minutos** después del laminado. Configura horario, intervalo y cantidad diaria; el valor inicial de una nueva programación es 10. Tras confirmar la finalización correcta, publica cinco estrellas sobre el trabajo exacto. Los puntos se verifican de forma independiente y las valoraciones aparecen en Diseños.
-
-Los envíos y valoraciones inciertos no se repiten automáticamente. Un archivo de un modelo rechazado antes de cualquier envío queda diagnosticado y Make puede probar otro; los fallos del paquete común de parámetros o los envíos sin confirmar detienen la ejecución.
-
-### Comunidad
-
-El corazón de la cabecera abre **Únete a la comunidad**. Activar **Compartir mi perfil** registra la cuenta de Creality verificada en el directorio de Aguacatec y activa la prioridad de favoritos en las cinco herramientas que la utilizan, sin habilitar las tareas. Desmarcar una de esas prioridades y aceptar el aviso da de baja inmediatamente.
-
-La tarjeta Comunidad de Favoritos agrupa los perfiles, evita duplicados y actualiza el directorio diariamente, de forma escalonada. Las estadísticas incluyen tu propio perfil, mientras que las actividades lo excluyen. La baja local es inmediata; los demás miembros reciben las actualizaciones al sincronizar. Las inscripciones caducan tras 30 días sin renovación. No se envían a WordPress cookies, contraseñas ni tokens de Creality.
-
-La primera consulta se programa dentro de las siguientes 24 horas. Los autores nuevos entran directamente en la cola de indexación, que procesa uno cada vez. El directorio y los catálogos se actualizan en segundo plano.
-
-Desde **1.0.68**, puedes autorizar el **seguimiento automático de perfiles** en **Ajustes > Sesión > Seguimiento de perfiles** o mediante el segundo interruptor del popup de comunidad. La opción viene desactivada y requiere confirmar la cuenta conectada. Al activarla, CC Tools sigue a Aguacatec y, si compartes tu perfil, a los miembros actuales y nuevos de la comunidad. Comprueba primero si ya los sigues y excluye tu propia cuenta. La preferencia queda vinculada a esa cuenta; cambiar de cuenta requiere una nueva autorización. Desactivar la opción detiene las acciones futuras, pero no deja de seguir a nadie.
-
-El [plugin WordPress CC Tools](wordpress/cc-tools/README.md), cuyo ZIP se adjunta a la release, permite administrar altas, bajas y bloqueos sin crear usuarios WordPress. La inscripción inicial confía en la identidad comunicada por el cliente; la verificación independiente de propiedad frente a clientes modificados no forma parte de esta versión.
-
-### Idioma
-
-**Ajustes > Sesión > Idioma** permite elegir **Automático**, **Español** o **English**, con guardado inmediato. Automático usa la primera preferencia del navegador: español para español, gallego, euskera, catalán y valenciano, incluidas variantes regionales; inglés para el resto. La selección manual prevalece y persiste tras reiniciar.
-
-Se adaptan la interfaz, las fechas, los números y los mensajes de CC Tools, incluidos registros antiguos al mostrarlos y descargarlos. Los nombres de diseños, autores, ficheros, comentarios y datos técnicos originales se conservan. La zona horaria no cambia. Las notificaciones usan la preferencia guardada; en automático, el último idioma detectado por la interfaz.
-
-## Made to Shine
-
-La tarjeta Made to Shine permite programar los votos del evento Creality Cloud Awards 2026 a creadores y diseños. Elige candidatos al azar en cada ronda, respeta los votos ya realizados y participa automáticamente en los sorteos disponibles, con un máximo de dos al día. El contador muestra 0/2, 1/2 o 2/2 sorteos.
-
-Se incorpora desactivada. Activa su interruptor y configura el horario y los grupos de votación. La ventana inicial es 08:00–22:00, en la zona horaria configurada. La ronda y la caducidad de boletos siguen UTC+8. La tarjeta se oculta el 8 de enero de 2027 en la zona configurada; las acciones se detienen cuando Creality cierra el evento.
-
-La tarea usa API-first, registra el canal y el resultado, y permite recibir avisos de ejecución y error en Ajustes > Notificaciones. Los premios se conservan en los registros. Los intentos se guardan por cuenta antes del envío para evitar repetir votos o sorteos cuyo resultado haya quedado sin confirmar. Un boleto o un premio de almacenamiento no se presenta como puntos acreditados.
-
-## Instalación
-
-Desde **1.0.49**, CC Tools intenta primero las llamadas directas a la API de Creality Cloud. Mantiene el navegador como respaldo y para el primer inicio de sesión o verificaciones que requieran intervención. Cada ejecución muestra el canal utilizado, si se realizó la acción y si se confirmó su recompensa.
-
-Las instalaciones existentes se actualizan desde la misma ficha del complemento, conservando configuración, sesión e historial. Para recuperar la sesión por API tras un reinicio, activa **Ajustes > Sesión > Creality Cloud > Inicio de sesión automático** y abre y cierra una vez el navegador remoto con la cuenta recordada. Si la cuenta recordada ha caducado o requiere verificación, se conserva el acceso por navegador.
-
-1. Abre Home Assistant y entra en **Configuración > Aplicaciones > Tienda de aplicaciones**.
-2. Abre el menú de los tres puntos de la esquina superior derecha y selecciona **Repositorios**.
-3. Añade esta URL:
+1. In Home Assistant, open **Settings > Apps > App store**.
+2. Open the three-dot menu in the upper-right corner and select **Repositories**.
+3. Add this repository:
 
    ```text
    https://github.com/TitoTB/CC-Tools-HA
    ```
 
-4. Cierra el diálogo de repositorios y busca **CC Tools** en la tienda.
-5. Abre su ficha y pulsa **Instalar**. La primera compilación puede tardar varios minutos.
-6. En la pestaña **Configuración**, revisa la zona horaria.
-7. Inicia el complemento y pulsa **Abrir interfaz web**.
-8. Completa el asistente inicial.
+4. Close the repository dialog and search for **CC Tools**.
+5. Select **Install**. The first build may take several minutes.
+6. Review the time zone in the **Configuration** tab.
+7. Start the app and select **Open Web UI**.
+8. Complete the setup wizard and sign in to Creality Cloud using the remote browser.
 
-## Soporte
+**Open Web UI** uses Home Assistant Ingress, including when you access Home Assistant remotely. Enable **Show in sidebar** for convenient access. Direct access through port **8080** remains available, subject to your port mapping. The remote browser works through both access methods.
 
-Para resolver dudas, comunicar fallos o proponer mejoras, visita la [comunidad de Aguacatec en Telegram](https://t.me/aguacatec_es/13374).
+Update existing installations from the same app page. Configuration, session data and history are retained. For version-specific changes, see the [changelog](cc_tools/CHANGELOG.md) and [release notes](https://github.com/TitoTB/CC-Tools-HA/releases).
+
+## Account and language
+
+Enable **Settings > Session > Creality Cloud > Automatic sign-in** to allow session recovery using your remembered account. Open and close the remote browser once with that account. If the remembered account has expired or requires verification, use the browser to sign in again.
+
+Under **Settings > Session > Language**, choose **Automatic**, **Español** or **English**. Automatic mode uses the browser's first language preference: Spanish for Spanish, Galician, Basque, Catalan and Valencian, including regional variants; English for all other languages. Manual selection overrides detection and persists after restarting.
+
+The interface, dates, numbers and CC Tools messages are localized, including older logs when displayed or downloaded. Design titles, author names, filenames, comments and original technical data remain unchanged. Language selection does not change the time zone. Notifications use the saved preference; automatic mode uses the last language detected by the interface.
+
+## Printing and Make schedules
+
+In **My printers** and **Schedule prints**, select **Library** for your uploaded G-code files or **Favorites** for compatible printing profiles selected through the yellow heart catalog.
+
+Profile printing uses FlowSlicer through the API. It supports **Ender-3 V3 (F001), a 0.4 mm nozzle and PLA**. Other printers retain printing from the G-code library.
+
+The heart button in **Schedule prints** creates a **Make schedule**. It searches favorite designers first, then the public catalog, excluding your own designs and designs you have already rated or reserved. It alternates authors and print durations, checking after slicing that the selected plate takes **more than 15 and less than 90 minutes**.
+
+Configure the time window, minimum interval and daily print limit. New Make schedules default to 10 prints per day. Once successful completion is confirmed, CC Tools publishes a five-star rating for that exact print job. Points are verified separately, and ratings appear in **Designs**.
+
+Unconfirmed print submissions or ratings are not automatically repeated. If a design archive is rejected before submission, Make can try another candidate. Failures affecting shared slicing parameters or an unconfirmed submission stop the execution for diagnosis.
+
+## Favorites, community and priority
+
+Save designers under **Settings > Favorites**. With favorite-first search enabled, downloads, likes, collections and comments consider eligible designs from priority authors first, then other favorites, then the public catalog where the task allows it. Make follows the same group order. Collections and comments still require a previous download. Daily limits and the exclusion of your own designs apply throughout.
+
+Boosts are shared only among favorite authors. The next turn goes to the author with the fewest recorded boosts; priority breaks ties between authors. Within an author's catalog, designs with fewer boosts are selected first. Manual boosts performed through CC Tools count toward this distribution, and counters persist after restarting. Boosts performed outside CC Tools count only if recorded.
+
+### Join the community
+
+The header heart opens **Join the community**. Enabling **Share my profile** registers your connected Creality account in the Aguacatec directory and enables favorite-first preferences in the five tools that use them. It does not enable the tasks themselves. Disabling one of those preferences and accepting the warning immediately leaves the community locally.
+
+The **Community** card groups directory profiles without adding duplicate favorite cards. Its statistics include your own profile; activities exclude it. Directory updates are staggered daily, and new authors enter a background indexing queue. Other members receive membership changes when they synchronize. Membership expires after 30 days without renewal. Creality cookies, passwords and session tokens are never sent to WordPress.
+
+The [CC Tools WordPress plugin](wordpress/cc-tools/README.md), available as a release attachment, provides directory administration, membership controls and blocking without creating WordPress users. Initial registration trusts the identity reported by the client; it does not independently prove profile ownership against modified clients.
+
+### Automatic following
+
+Authorize automatic following under **Settings > Session > Profile following** or through the second community toggle. It is disabled by default and requires confirmation of the connected account.
+
+When enabled, CC Tools follows Aguacatec and, if you share your profile, current and new community members. It checks existing follow relationships first and excludes your own account. Authorization belongs to the connected account; switching accounts requires new authorization. Disabling the option stops future follow actions but does not unfollow anyone.
+
+### Patreon priority
+
+Priority is provided by the WordPress plugin for active **Aguacatec Hero** members or the special Aguacatec association. Only the calculated priority flag is shared with CC Tools; email addresses and membership details are not included. Older directory plugins without that flag remain compatible and do not assign priority.
+
+The connected account's header avatar displays a rainbow border and Patreon badge when it has priority. Favorite profile avatars retain their normal appearance. Learn more about [Aguacatec Hero](https://www.patreon.com/cw/AguacaTEC).
+
+## Made to Shine
+
+The Made to Shine card schedules creator and design votes for the Creality Cloud Awards 2026 event. It selects candidates randomly each round, respects existing votes and automatically enters available draws, up to two per day. The counter shows completed draws out of two.
+
+The task is disabled by default. Enable it and configure the voting groups and time window. The default window is 08:00–22:00 in the configured time zone. Event rounds and ticket expiration follow UTC+8. The card hides on January 8, 2027, in the configured time zone, and actions stop when Creality closes the event.
+
+Execution and error notifications can be configured under **Settings > Notifications**. Prizes are retained in logs. Attempts are saved per account before submission to avoid repeating votes or draws with unconfirmed outcomes. Tickets and storage prizes are not reported as credited points.
+
+## Support
+
+For questions, bug reports and suggestions, visit the [Aguacatec community on Telegram](https://t.me/aguacatec_en/41) or open a [GitHub issue](https://github.com/TitoTB/CC-Tools-HA/issues).
 
 ## Disclaimer
 
-**CC Tools no es una aplicación oficial** y no está de ninguna manera afiliada con Creality o Creality Cloud. Se trata de una iniciativa desarrollada por la [comunidad de Aguacatec](https://t.me/aguacatec_es/13374), con el objetivo de mejorar la experiencia de la impresión 3D e integrarla en nuestro sistema domótico de automatización.
+**CC Tools is an unofficial application** and is not affiliated with Creality or Creality Cloud. It is a project developed by the [Aguacatec community](https://t.me/aguacatec_en/41) to improve the 3D printing experience and integrate it with home automation.
 
-El objetivo no es, en ningún caso, violar o evadir las reglas de Creality Cloud. **Utiliza la herramienta bajo tu responsabilidad**, cumpliendo siempre las normas establecidas por la plataforma.
+The project is not intended to violate or bypass Creality Cloud rules. **Use it at your own responsibility** and follow the platform's rules.
 
-Si quieres reportar algún fallo o hacer alguna sugerencia, puedes unirte a [nuestra comunidad de Telegram](https://t.me/aguacatec_es/13374).
+## License
 
-## Licencia
-
-Este proyecto se distribuye bajo la [licencia MIT](LICENSE).
+This project is distributed under the [MIT license](LICENSE).

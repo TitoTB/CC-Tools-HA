@@ -1,21 +1,41 @@
 # CC Tools
 
-Automatiza tareas de Creality Cloud desde Home Assistant y administra su ejecución mediante una interfaz web propia.
+Automate Creality Cloud tasks from Home Assistant and manage them through a dedicated web interface.
 
-La versión **1.0.65** incorpora impresión desde perfiles compatibles mediante **FlowSlicer**, **Programación Make**, **Comunidad** voluntaria y la interfaz **español/inglés**. Mantiene el enfoque API-first y el navegador como respaldo y para accesos interactivos.
+- Schedule check-ins, downloads, likes, collections, comments and boosts.
+- Print from your G-code library or compatible designer profiles through FlowSlicer.
+- Create Make schedules that print and rate designs from other authors.
+- Join the optional community directory and support your favorite designers.
+- Track designs, points and reward orders, with configurable Telegram notifications.
 
-FlowSlicer admite inicialmente **Ender-3 V3 (F001), boquilla de 0,4 mm y PLA**. Biblioteca y Favoritos están disponibles en Mis impresoras y Programar impresiones. Las nuevas programaciones Make usan diseños ajenos aún no valorados, de más de 15 y menos de 90 minutos, y califican con cinco estrellas tras confirmar su finalización. Los puntos se verifican por separado.
+CC Tools uses the API first, with the browser available for sign-in, interactive verification and supported fallback operations. Logs identify the execution channel, whether the action ran and whether its reward was verified.
 
-Activa Comunidad desde el corazón de la cabecera si deseas compartir tu perfil y utilizar el directorio comunitario. El idioma puede cambiarse en **Ajustes > Sesión > Idioma**. Las instalaciones existentes conservan sus datos y requieren activar expresamente las nuevas funciones.
+## Getting started
 
-Consulta la pestaña **Documentación** para revisar la zona horaria y completar el asistente de puesta en marcha.
+Review the time zone in the app configuration, start CC Tools and select **Open Web UI**. Complete the setup wizard and sign in to Creality Cloud through the remote browser. See the **Documentation** tab for setup details.
 
-Desde la versión **1.0.72**, **Abrir interfaz web** utiliza **Ingress** para acceder a CC Tools dentro de Home Assistant, también desde su acceso remoto habitual. Puedes activar **Mostrar en la barra lateral**. Se conserva el acceso directo por el puerto **8080**, su asignación externa y la compatibilidad con la integración de Home Assistant. El navegador remoto funciona mediante ambos accesos.
+**Open Web UI** uses Home Assistant Ingress, including through your usual remote Home Assistant access. Enable **Show in sidebar** for convenient access. Direct access through port **8080** remains available, including for the Home Assistant integration. The remote browser works through both access methods.
+
+## Printing
+
+**Library** and **Favorites** are available under **My printers** and **Schedule prints**. Select compatible favorite profiles using the yellow heart catalog. FlowSlicer profile printing supports **Ender-3 V3 (F001), a 0.4 mm nozzle and PLA**. Other printers can use their compatible G-code library files.
+
+Make schedules choose other authors' designs that have not already been rated, with sliced durations of **more than 15 and less than 90 minutes**. They publish five-star ratings after successful completion is confirmed. Points are verified separately.
+
+## Community and language
+
+Use the header heart to opt into sharing your profile with the community. Automatic profile following requires separate authorization. Eligible priority authors are considered before other favorites, followed by public catalog candidates where the task allows it. Boosts are distributed only among favorites.
+
+Choose **Automatic**, **Español** or **English** under **Settings > Session > Language**. Automatic mode selects Spanish for Spanish, Galician, Basque, Catalan and Valencian preferences, including regional variants, and English for other preferences.
 
 ## Made to Shine
 
-La tarjeta Made to Shine permite programar los votos del evento Creality Cloud Awards 2026 a creadores y diseños. Elige candidatos al azar en cada ronda, respeta los votos ya realizados y participa automáticamente en los sorteos disponibles, con un máximo de dos al día. El contador muestra 0/2, 1/2 o 2/2 sorteos.
+Schedule creator and design votes for the Creality Cloud Awards 2026 event and automatically enter up to two draws per day. The task is disabled by default. Configure its time window and voting groups before enabling it.
 
-Se incorpora desactivada. Activa su interruptor y configura el horario y los grupos de votación. La ventana inicial es 08:00–22:00, en la zona horaria configurada. La ronda y la caducidad de boletos siguen UTC+8. La tarjeta se oculta el 8 de enero de 2027 en la zona configurada; las acciones se detienen cuando Creality cierra el evento.
+Event rounds and ticket expiration follow UTC+8. The card hides on January 8, 2027, in the configured time zone, and actions stop when Creality closes the event. Logs retain results and prizes; tickets and storage prizes are not counted as points.
 
-La tarea usa API-first, registra el canal y el resultado, y permite recibir avisos de ejecución y error en Ajustes > Notificaciones. Los premios se conservan en los registros. Los intentos se guardan por cuenta antes del envío para evitar repetir votos o sorteos cuyo resultado haya quedado sin confirmar. Un boleto o un premio de almacenamiento no se presenta como puntos acreditados.
+## Documentation and support
+
+See the [repository README](https://github.com/TitoTB/CC-Tools-HA#readme) for installation, features and account settings. Version-specific changes belong in the [changelog](https://github.com/TitoTB/CC-Tools-HA/blob/main/cc_tools/CHANGELOG.md) and [release notes](https://github.com/TitoTB/CC-Tools-HA/releases).
+
+For help, visit the [Aguacatec community on Telegram](https://t.me/aguacatec_en/41) or open a [GitHub issue](https://github.com/TitoTB/CC-Tools-HA/issues).
