@@ -25,26 +25,6 @@ CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/C
 7. Start the app and select **Open Web UI**.
 8. Complete the setup wizard and sign in to Creality Cloud using the remote browser.
 
-## Account and language
-
-Enable **Settings > Session > Creality Cloud > Automatic sign-in** to allow session recovery using your remembered account. Open and close the remote browser once with that account. If the remembered account has expired or requires verification, use the browser to sign in again.
-
-Under **Settings > Session > Language**, choose **Automatic**, **Español** or **English**. Automatic mode uses the browser's first language preference: Spanish for Spanish, Galician, Basque, Catalan and Valencian, including regional variants; English for all other languages. Manual selection overrides detection and persists after restarting.
-
-The interface, dates, numbers and CC Tools messages are localized, including older logs when displayed or downloaded. Design titles, author names, filenames, comments and original technical data remain unchanged. Language selection does not change the time zone. Notifications use the saved preference; automatic mode uses the last language detected by the interface.
-
-## Printing and Make schedules
-
-In **My printers** and **Schedule prints**, select **Library** for your uploaded G-code files or **Favorites** for compatible printing profiles selected through the yellow heart catalog.
-
-Profile printing uses FlowSlicer through the API. It supports **Ender-3 V3 (F001), a 0.4 mm nozzle and PLA**. Other printers retain printing from the G-code library.
-
-The heart button in **Schedule prints** creates a **Make schedule**. It searches favorite designers first, then the public catalog, excluding your own designs and designs you have already rated or reserved. It alternates authors and print durations, checking after slicing that the selected plate takes **more than 15 and less than 90 minutes**.
-
-Configure the time window, minimum interval and daily print limit. New Make schedules default to 10 prints per day. Once successful completion is confirmed, CC Tools publishes a five-star rating for that exact print job. Points are verified separately, and ratings appear in **Designs**.
-
-Unconfirmed print submissions or ratings are not automatically repeated. If a design archive is rejected before submission, Make can try another candidate. Failures affecting shared slicing parameters or an unconfirmed submission stop the execution for diagnosis.
-
 ## Favorites, community and priority
 
 Save designers under **Settings > Favorites**. With favorite-first search enabled, downloads, likes, collections and comments consider eligible designs from priority authors first, then other favorites, then the public catalog where the task allows it. Make follows the same group order. Collections and comments still require a previous download. Daily limits and the exclusion of your own designs apply throughout.
