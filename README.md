@@ -9,12 +9,6 @@ CC Tools works with the [Creality Cloud integration](https://github.com/TitoTB/C
 - Join the optional community directory to discover and support other designers.
 - Expose information through the Home Assistant integration for dashboards, notifications and automations.
 
-## Requirements
-
-- Home Assistant OS or an installation with Supervisor.
-- An `amd64` or `aarch64` system.
-- A Creality Cloud account.
-
 ## Installation
 
 1. In Home Assistant, open **Settings > Apps > App store**.
