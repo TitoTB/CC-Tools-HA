@@ -47,13 +47,13 @@ First, install **CC Tools**, the app that manages your Creality Cloud account an
 
 Once CC Tools is running and signed in, install the separate **Creality Cloud** integration to expose its data in Home Assistant.
 
-1. Open **HACS** and search for **Creality Cloud** in its integration catalog.
-2. Open the result, select **Download**, and restart Home Assistant.
-3. Go to **Settings > Devices & services > Add integration**, then search for **Creality Cloud**.
+1. Open **Settings > Marketplace** and search for **Creality Cloud**.
+2. Open the result, select **Install**, and confirm the installation. Restart Home Assistant if prompted.
+3. Continue with the integration setup when it opens. If it does not open automatically, go to **Settings > Devices & services > Add integration**, then search for **Creality Cloud**.
 4. Confirm the CC Tools installation detected by the setup wizard. If automatic detection fails, enter the full CC Tools URL, including its IP address and port, for example `http://192.168.1.100:8080`. Use your configured port if it differs.
 5. Open the new integration entry. You will find an account device with your points and other account information, plus separate devices for the printers exposed by CC Tools.
 
-If the integration does not appear in HACS, open its three-dot menu, select **Custom repositories**, and add the following URL with the category **Integration**. Then search for **Creality Cloud** again and continue with the installation:
+If the integration does not appear in the Marketplace, select **Add from link** in the upper-right corner and enter the following GitHub URL. Connect GitHub if prompted. Select **Add**, choosing **Integration** as the type if requested, then open the repository and install it:
 
 ```text
 https://github.com/TitoTB/Creality-Cloud-HA
