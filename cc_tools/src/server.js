@@ -2150,6 +2150,11 @@ async function applyFinishPrintProfilesConfig(config, input) {
 
   for (const profile of profiles) {
     const previousProfile = previousById.get(profile.id);
+    if (previousProfile && task.pendingVerification
+      && (!pendingProfileId || pendingProfileId === profile.id)
+      && ['printerDeviceName', 'printerDeviceId', 'printerTelemetryId'].some(key => (previousProfile[key] || '') !== (profile[key] || ''))) {
+      return { error: 'FINISH_PRINT_PROFILE_PENDING', message: 'No puedes cambiar la impresora mientras haya una impresión pendiente de verificar.' };
+    }
     const selectionChanged = !previousProfile
       || (previousProfile.printerDeviceName || previousProfile.printerDeviceId || previousProfile.printerName)
         !== (profile.printerDeviceName || profile.printerDeviceId || profile.printerName)

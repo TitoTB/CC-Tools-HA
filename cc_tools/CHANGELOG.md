@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.74
+
+- Conserva durante seis horas los descartes de preparación de Make por duración, incompatibilidad o archivo de modelo inválido, separados por cuenta, impresora y perfil. Continúa con otros candidatos sin registrar los descartes como impresiones ni repetir sus laminados. Al alcanzar cuatro preparaciones, mantiene la búsqueda pendiente y reprograma el horario sin consumirlo como una impresión fallida.
+- Reintenta hasta tres veces las consultas de lectura ante errores de red, HTTP 429 y errores de servidor. Conserva los candidatos válidos de catálogos parciales y su página pendiente, y registra endpoint, estado HTTP, código, mensaje e identificador de petición sin incluir sesiones ni credenciales. Mejora también los diagnósticos de favoritos comunitarios y de envíos rechazados por la API.
+- Reconsulta el mismo resultado de FlowSlicer cuando faltan campos de identidad y conserva los valores esperados y recibidos si existe una discrepancia real. Mantiene el bloqueo antes de imprimir y no repite solicitudes de laminado, impresiones ni valoraciones como consecuencia de esos reintentos.
+- Permite revincular explícitamente una programación a una impresora actual cuando su referencia antigua ya no existe en la cuenta (#49). Conserva horarios, límites y el identificador de la programación; consulta de nuevo la compatibilidad y exige seleccionar los archivos de la nueva impresora antes de guardar. El botón de añadir ofrece reparar la programación huérfana en lugar de crear otra silenciosamente.
+- Impide cambiar la identidad de la impresora de una programación con una impresión pendiente de verificar, tanto en la interfaz como al guardar la configuración. Mantiene el aviso de cero impresiones al día y no cambia ese límite automáticamente.
+
 ## 1.0.73
 
 - Prioriza los candidatos aptos por grupos: autores con prioridad confirmada en WordPress, resto de autores favoritos y catálogo público cuando la tarea lo permite. Se aplica a descargas, me gusta, colecciones, comentarios y programación Make, con reparto entre autores dentro de cada grupo y conservando los límites diarios, la exclusión de diseños propios y las comprobaciones de acciones anteriores.

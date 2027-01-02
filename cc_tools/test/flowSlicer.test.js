@@ -55,6 +55,35 @@ function fixture() {
 }
 async function temporary(t) { const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-flow-test-')); t.after(() => fs.rm(directory, { recursive: true, force: true })); return directory; }
 
+test('an incomplete slice result is queried again without requesting another slice or a print',async()=>{
+  const f=fixture(),complete=f.responses.generalSliceDetail;let reads=0;
+  f.responses.generalSliceDetail=()=>++reads===1?{detail:{parse3mfState:2}}:complete();
+  await prepareFlowSlice(selection,deviceName,{...f,attempts:4});
+  assert.equal(reads,2);assert.equal(f.calls.filter(c=>c.endpoint.endsWith('/generalSlice')).length,1);
+  assert.equal(f.starts(),0);assert.equal(f.ratings(),0);
+});
+
+test('a mismatched slice retains expected and actual identity and never submits a print',async()=>{
+  for(const changed of [{printerInternalName:'F018'},{plateIndex:2},{result3mfFileId:'bad'},{id:'f'.repeat(24)},{modelGroupId:'f'.repeat(24)}]){
+    const f=fixture(),complete=f.responses.generalSliceDetail;
+    f.responses.generalSliceDetail=()=>({detail:{...complete().detail,...changed}});
+    await assert.rejects(prepareFlowSlice(selection,deviceName,f),error=>{
+      assert.equal(error.code,'FLOWSLICER_SLICE_MISMATCH');assert.equal(error.technical.noPrintSubmitted,true);
+      assert.equal(error.technical.expected.sliceId,profileId);assert.equal(error.technical.expected.plateIndex,1);
+      assert.equal(error.technical.sourcePlateIndex,2);assert.ok(!JSON.stringify(error.technical).includes('test-secret'));return true;
+    });
+    assert.equal(f.starts(),0);assert.equal(f.ratings(),0);
+    assert.equal(f.calls.filter(c=>c.endpoint.endsWith('/generalSlice')).length,1);
+  }
+});
+
+test('persistent missing slice identity cannot pass validation after bounded polling',async()=>{
+  const f=fixture();let reads=0;
+  f.responses.generalSliceDetail=()=>{reads++;return {detail:{parse3mfState:2}};};
+  await assert.rejects(prepareFlowSlice(selection,deviceName,{...f,attempts:90}),{code:'FLOWSLICER_SLICE_MISMATCH'});
+  assert.equal(reads,3);assert.equal(f.starts(),0);
+});
+
 test('an entitlement rejection retains the design and prevents repeated downloads, uploads and slicing', async t => {
   const f = fixture(), transport = f.post;
   f.sliceRetry = createFlowSliceRetry({ directory: await temporary(t), account: () => '42' });

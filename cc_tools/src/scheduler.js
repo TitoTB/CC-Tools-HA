@@ -233,6 +233,23 @@ export async function runTaskNow(taskId, source = 'manual', options = {}) {
       return { status: 'skipped', message };
     }
 
+    if (taskId === 'finishPrint' && ['MAKE_PREPARATION_LIMIT', 'MAKE_CATALOG_SEARCH_PENDING'].includes(error.code)) {
+      const freshConfig = await readConfig();
+      const message = error.code === 'MAKE_PREPARATION_LIMIT'
+        ? 'Búsqueda de Make pendiente: se alcanzó el límite de cuatro laminados. Se conservan los candidatos restantes.' : error.message;
+      if (source === 'schedule') {
+        freshConfig.tasks.finishPrint.lastStatus = 'skipped';
+        freshConfig.tasks.finishPrint.lastMessage = message;
+        delayPendingTaskPlan(freshConfig.tasks.finishPrint, taskId, error.retryAt || new Date(Date.now() + 10 * 60000));
+        syncActiveFinishPrintProfile(freshConfig.tasks.finishPrint);
+        activateNextFinishPrintProfile(freshConfig.tasks.finishPrint);
+        await writeConfig(freshConfig);
+      }
+      error.actionExecuted = false;
+      await appendExecutionError(taskId, source, startedAt, error, { status: 'skipped', message, scheduledFor });
+      return { status: 'skipped', message };
+    }
+
     const serviceFailure = transientCrealityServiceFailure(error);
     if (source === 'schedule' && serviceFailure) {
       return deferScheduledServiceFailure(taskId, serviceFailure, startedAt, scheduledFor);

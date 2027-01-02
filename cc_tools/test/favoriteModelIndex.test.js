@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { favoriteSyncPlan, communitySyncPlan, selectFavoriteCandidates, shouldSyncConfiguredFavorites } from '../src/favoriteModelIndex.js';
+import { favoriteSyncPlan, communitySyncPlan, selectFavoriteCandidates, shouldSyncConfiguredFavorites, scanFavoriteProfile } from '../src/favoriteModelIndex.js';
+
+test('community index failures retry reads and retain endpoint diagnostics without using a browser or an empty catalog',async()=>{
+  const calls=[];
+  const post=async(endpoint)=>{
+    calls.push(endpoint);
+    if(endpoint.endsWith('getOtherInfo'))return {ok:true,result:{userInfo:{userId:42,nickName:'Author'}}};
+    return {ok:false,reason:'NETWORK_ERROR',diagnostic:{httpStatus:null,errorType:'timeout',requestId:'query-1'}};
+  };
+  await assert.rejects(scanFavoriteProfile({userId:'42',isCommunity:true},{post,sleep:async()=>{}}),error=>{
+    assert.equal(error.code,'FAVORITE_PROFILE_INDEX_FAILED');assert.equal(error.technical.attempts,3);
+    assert.equal(error.technical.api.endpoint,'/api/cxy/v3/model/listSharePage');assert.equal(error.technical.api.errorType,'timeout');return true;
+  });
+  assert.equal(calls.filter(path=>path.endsWith('listSharePage')).length,3);
+});
 
 test('community authors are indexed immediately and subsequently once daily, with five-minute error retries', () => {
   const now = Date.parse('2026-12-29T12:00:00Z');

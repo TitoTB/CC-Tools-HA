@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { printerKey, resolvePrinter, syncPrinterProfile, mergePrinterInventory } from '../public/assets/printerIdentity.js';
+import { printerKey, resolvePrinter, syncPrinterProfile, mergePrinterInventory, rebindPrinterProfile } from '../public/assets/printerIdentity.js';
 import { createPrinterMetadataSync, syncConfiguredPrinterMetadata } from '../src/printerMetadata.js';
 import { inspectPrinterGcodeLibrary } from '../src/finishPrintDiscovery.js';
 import { recordPrinterDiscoveryError } from '../src/printerDiscoveryDiagnostics.js';
@@ -12,6 +12,28 @@ const saved = () => ({ id: 'schedule', printerName: 'Raspberrypi-P', printerDevi
   windowStart: '08:00', windowEnd: '20:00', dailyLimit: 0, minIntervalMinutes: 10, cloudFiles: ['test.gcode'],
   cloudFileRecords: [{ id: 'file-1', name: 'test.gcode', printTime: 1234 }], fileUsageCounts: { 'file-1': 3 },
   shuffleBag: ['test.gcode'], shuffleBagCursor: 2, flowCursor: 3, printPlan: ['2027-01-02T09:00:00Z'] });
+
+test('explicit relink preserves schedule and zero limit but invalidates old printer selections and plans', () => {
+  const old = saved();
+  const target = { name: 'Raspberrypi', deviceId: 'new-id', deviceName: 'new-dn' };
+  assert.equal(resolvePrinter(old, [target]), null);
+  const updated = rebindPrinterProfile(old, target, [target], [old]);
+  for (const key of ['id', 'windowStart', 'windowEnd', 'dailyLimit', 'minIntervalMinutes', 'fileUsageCounts']) assert.deepEqual(updated[key], old[key]);
+  assert.equal(updated.printerDeviceId, 'new-id');
+  assert.equal(updated.printerTelemetryId, '');
+  for (const key of ['cloudFiles', 'cloudFileRecords', 'flowProfiles', 'availableFiles', 'printPlan', 'shuffleBag']) assert.deepEqual(updated[key], []);
+  assert.equal(old.cloudFileRecords.length, 1);
+});
+
+test('relink refuses unknown targets, duplicate schedules and pending prints, including legacy tracking without profile ID', () => {
+  const old = saved(), target = { name: 'Current', deviceName: 'new-dn', deviceId: 'new-id' };
+  const existing = { id: 'other', printerName: target.name, printerDeviceName: target.deviceName, printerDeviceId: target.deviceId };
+  assert.throws(() => rebindPrinterProfile(old, target, [], [old]));
+  assert.throws(() => rebindPrinterProfile(old, target, [target], [old, existing]));
+  for (const pending of [{ printerProfileId: old.id, printId: 'p' }, { printId: 'legacy' }])
+    assert.throws(() => rebindPrinterProfile(old, target, [target], [old], pending), /pendiente/);
+  assert.equal(rebindPrinterProfile(old, target, [target], [old, { ...existing, scheduleType: 'make' }], { printerProfileId: 'another' }).id, old.id);
+});
 
 test('a renamed Workbench alias updates metadata without changing schedule or selections', () => {
   const profile = saved(), updated = syncPrinterProfile(profile, [printer]);

@@ -3,7 +3,7 @@ import { readConfig } from './storage.js';
 import { validateFavoritePrint } from './favoritePrintCatalog.js';
 import { startFlowPrint } from './flowSlicerApi.js';
 import { flowError } from './flowSlicerSelection.js';
-import { createMakeHistory } from './makeHistory.js';
+import { createMakeHistory, makePreparationKey } from './makeHistory.js';
 import { readGeneralMakeCatalog, validateGeneralMakePrint } from './generalMakeCatalog.js';
 import { readMakeFavoriteCatalog } from './makeFavoriteCatalog.js';
 import { selectionGroupResolver } from './favoriteTaskPriority.js';
@@ -79,6 +79,8 @@ export async function startMakePrint(task, { config, catalog = readMakeFavoriteC
   let preparations = 0;
   async function tryCatalog(available, source) {
     selectionDeferredAuthors.push(...(available.deferredAuthors || []));
+    skippedCandidates.push(...(available.deferredDesigns || []).map(item => ({ modelGroupId: item.modelGroupId, profileId: item.profileId,
+      diagnostic: { code: 'MAKE_CATALOG_UNAVAILABLE', category: 'technical', message: 'No se pudo completar una parte del catálogo de Make. Se conserva la página para reintentar.', technical: item } })));
     const rows = available.rows.filter(row => String(row.authorUserId) !== ownUserId && !excluded.has(row.modelGroupId));
     const candidates = [...makePrintCandidates(rows, available.authors, task, random),
       ...(task.makeAuthorQueue?.length ? makePrintCandidates(rows, available.authors, { ...task, makeAuthorQueue: [] }, random) : [])]
@@ -88,13 +90,24 @@ export async function startMakePrint(task, { config, catalog = readMakeFavoriteC
       const row = candidate.row;
       if (examined.has(row.modelGroupId)) continue;
       examined.add(row.modelGroupId);
+      const cached = previous.preparations?.[makePreparationKey(row, task.printerDeviceName)];
+      if (Number(cached?.expiresAt) > Date.now()) {
+        skippedCandidates.push({ profileId: row.profileId, modelGroupId: row.modelGroupId, title: row.title,
+          diagnostic: { code: cached.code, category: 'technical', message: 'Preparación descartada anteriormente; se comprobará de nuevo al caducar la caché.',
+            technical: { cached: true, expiresAt: cached.expiresAt, noPrintSubmitted: true } } });
+        continue;
+      }
       if (await hasOwnMakeRating(row.modelGroupId, ownUserId, { post, assertActive })) continue;
       let reservation;
       try {
         const canonical = await validate(row, task.printerDeviceName, { config, make: true, ownUserId, post, assertActive });
         if (String(canonical.authorUserId) === ownUserId) throw flowError('MAKE_OWN_MODEL', 'Make excluye los diseños de tu propia cuenta.');
         assertActive?.();
-        if (++preparations > 4) throw flowError('MAKE_PREPARATION_LIMIT', 'Se alcanzó el límite de laminados de esta ejecución. Se conservan los candidatos restantes para otro intento.');
+        if (preparations >= 4) throw Object.assign(flowError('MAKE_PREPARATION_LIMIT', 'Se alcanzó el límite de laminados de esta ejecución. Se conservan los candidatos restantes para otro intento.'), {
+          actionExecuted: false, retryAt: new Date(Date.now() + 10 * 60000).toISOString(),
+          technical: { preparations, limit: 4, profileId: row.profileId, modelGroupId: row.modelGroupId, noPrintSubmitted: true }
+        });
+        preparations++;
         const execution = await execute({ ...canonical, make: true, rating: 5 }, task.printerDeviceName, {
           assertActive,
           tracking: { source: 'schedule', printerProfileId: task.activePrinterProfileId || '', printerName: task.printerName, timezone: task.timezone },
@@ -119,11 +132,17 @@ export async function startMakePrint(task, { config, catalog = readMakeFavoriteC
               durationBand: execution.recoveredSubmission ? 'recovered' : candidate.band, source, rating: 5 }, makeAccountUserId: ownUserId,
             ...(skippedCandidates.length ? { skippedCandidates, diagnostics: [...(execution.diagnostics || []), ...skippedCandidates.map(item => item.diagnostic)] } : {}) } };
       } catch (error) {
+        if (!reservation && ['MAKE_DURATION_OUT_OF_RANGE', 'FLOWSLICER_PROFILE_INCOMPATIBLE'].includes(error.code)) {
+          await history.rememberPreparation?.(ownUserId, row, task.printerDeviceName, error.code);
+          skippedCandidates.push({ profileId: row.profileId, modelGroupId: row.modelGroupId, title: row.title,
+            diagnostic: { code: error.code, category: 'technical', message: error.message, technical: error.technical || { noPrintSubmitted: true } } });
+        }
         if (reservation && error.code === 'FLOWSLICER_PRINT_REJECTED') await history.releaseRejected(ownUserId, row.modelGroupId, reservation);
         // A bad model archive is local to this candidate. Parameter-package,
         // network and uncertain-submission errors must still stop the run.
         if (!reservation && error.code === 'FLOWSLICER_ARCHIVE_INVALID' && error.technical?.archiveRole === 'model-3mf'
           && error.technical?.preparationStage === 'prepare-3mf' && error.technical?.noPrintSubmitted === true) {
+          await history.rememberPreparation?.(ownUserId, row, task.printerDeviceName, error.code);
           skippedCandidates.push({ profileId: row.profileId, modelGroupId: row.modelGroupId, title: row.title, url: row.url,
             diagnostic: { code: error.code, category: 'technical', systemic: false, message: error.message, url: row.url || '', technical: error.technical } });
           continue;
@@ -150,6 +169,9 @@ export async function startMakePrint(task, { config, catalog = readMakeFavoriteC
     if (signature) signatures.add(signature);
     const result = await tryCatalog(available, 'catalog');
     if (result) return result;
+    if (available.deferredDesigns?.length) throw Object.assign(flowError('MAKE_CATALOG_UNAVAILABLE', 'No se pudo completar una parte del catálogo de Make. Se conserva la página para reintentar.'), {
+      technical: { page, deferredDesigns: available.deferredDesigns, noPrintSubmitted: true }
+    });
     page = Math.max(1, Number(available.nextPage) || page + 1);
     await history.setCatalogPage(ownUserId, page);
     if (available.end) throw Object.assign(flowError('MAKE_NO_DESIGNS', 'No hay diseños nuevos y compatibles para Make en el catálogo consultado.'), { technical: { skippedCandidates, selectionDeferredAuthors }, selectionDeferredAuthors });

@@ -1,4 +1,18 @@
 const text = value => String(value || '').trim();
+export function rebindPrinterProfile(profile, target, inventory, profiles = [], pending = null) {
+  const printer = resolvePrinter(target, inventory);
+  if (!printer) throw new Error('Selecciona una impresora actual para revincular la programación.');
+  if (pending && (!pending.printerProfileId || pending.printerProfileId === profile.id))
+    throw new Error('No puedes cambiar la impresora mientras haya una impresión pendiente de verificar.');
+  if (profiles.some(item => item.id !== profile.id && (item.scheduleType || 'print') === (profile.scheduleType || 'print') && resolvePrinter(item, [printer])))
+    throw new Error('Cada impresora puede tener una programación normal y una Make.');
+  return { ...profile, printerName: printer.name, printerDeviceName: printer.deviceName,
+    printerDeviceId: printer.deviceId, printerTelemetryId: printer.telemetryId,
+    printerInterName: printer.printerInterName, printerDeviceType: printer.deviceType, printerImageUrl: printer.imageUrl,
+    cloudFiles: [], cloudFileRecords: [], availableFiles: [], flowProfiles: [],
+    discoveryUpdatedAt: '', libraryMessage: '', flowCursor: 0, makeAuthorQueue: [], makeNextDuration: 'short',
+    shuffleBag: [], shuffleBagCursor: 0, printPlan: [], printPlanCursor: 0, nextRunAt: null };
+}
 export function printerReference(value = {}) {
   return { name: text(value.name || value.printerName), deviceName: text(value.deviceName || value.printerDeviceName),
     deviceId: text(value.deviceId || value.printerDeviceId), telemetryId: text(value.telemetryId || value.printerTelemetryId),
