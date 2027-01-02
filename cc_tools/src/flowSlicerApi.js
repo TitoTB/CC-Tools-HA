@@ -8,6 +8,7 @@ import { flowExecution, flowError, normalizeFlowSelection, flowFile } from './fl
 import { resolveFlowPrinter } from './flowSlicerPrinter.js';
 import { parsePrintRecord } from './finishPrintExecution.js';
 import { flowSliceRetry } from './flowSliceRetry.js';
+import { readApiWithRetry } from './apiReadRetry.js';
 import { readPrintIntent, writePrintIntent, removePrintIntent, withPrintIntentLock, printIntentsDirectory, recoveredPrintResult } from './apiPrintIntents.js';
 
 const webPost = (endpoint, body, options = {}) => apiPost(endpoint, body, { ...options, web: true });
@@ -125,11 +126,27 @@ export async function prepareFlowSlice(value, deviceName, { post = webPost, fetc
     throw error;
   }
   if (!id(sliced?.id)) throw flowError('FLOWSLICER_SLICE_UNCONFIRMED', 'No se recibió el identificador del laminado. No se envió una impresión.');
+  let incompleteReads = 0;
   for (let n = 0; n < attempts; n++) {
-    const detail = (await read(post, '/api/cxy/v3/model/generalSliceDetail', { id: sliced.id })).detail;
+    const detail = (await readApiWithRetry(post, '/api/cxy/v3/model/generalSliceDetail', { id: sliced.id }, {
+      code: 'FLOWSLICER_API_UNAVAILABLE', message: 'No se pudo consultar el resultado del laminado.', sleep
+    }))?.detail;
     if ([3, 4].includes(Number(detail?.parse3mfState))) throw flowError('FLOWSLICER_SLICE_FAILED', 'Creality Cloud no pudo laminar la bandeja. No se envió una impresión.');
     if (Number(detail?.parse3mfState) === 2) {
-      if (detail.printerInternalName !== 'F001' || Number(detail.plateIndex) !== 1 || !id(detail.result3mfFileId)) throw flowError('FLOWSLICER_SLICE_MISMATCH', 'El resultado no corresponde al laminado solicitado.');
+      const missing = !detail.printerInternalName || detail.plateIndex == null || !detail.result3mfFileId;
+      const wrongIdentity = (detail.printerInternalName && detail.printerInternalName !== 'F001')
+        || (detail.plateIndex != null && Number(detail.plateIndex) !== 1)
+        || (detail.id != null && detail.id !== sliced.id)
+        || (detail.modelGroupId != null && detail.modelGroupId !== profile.modelGroupId);
+      if (missing && !wrongIdentity && incompleteReads++ < 2 && n < attempts - 1) { await sleep(2000); continue; }
+      if (missing || wrongIdentity || !id(detail.result3mfFileId)) throw Object.assign(flowError('FLOWSLICER_SLICE_MISMATCH', 'El resultado no corresponde al laminado solicitado.'), {
+        design: { id: profile.modelGroupId, title: profile.title, url: selection.url },
+        technical: { stage: 'slice-result-identity', noPrintSubmitted: true, profileId: selection.profileId, sourcePlateIndex: selection.plateIndex,
+          expected: { sliceId: sliced.id, printerInternalName: 'F001', plateIndex: 1, modelGroupId: profile.modelGroupId },
+          actual: { sliceId: String(detail.id || '').slice(0, 40), printerInternalName: String(detail.printerInternalName || '').slice(0, 40),
+            plateIndex: detail.plateIndex == null ? null : Number(detail.plateIndex), modelGroupId: String(detail.modelGroupId || '').slice(0, 40),
+            result3mfFileId: String(detail.result3mfFileId || '').slice(0, 40), parse3mfState: Number(detail.parse3mfState) }, incompleteReads }
+      });
       const meta = await read(post, '/api/cxy/v2/gcodev2/detail', { id: detail.result3mfFileId });
       const verification = verifyFlowGcode(await download(meta.downloadLink, fetcher), selection, prepared.extraSliceParam);
       return { selection: { ...selection, title: profile.title, printTime: verification.printTime }, profile, body, verification, gcodeId: detail.result3mfFileId };
@@ -224,7 +241,9 @@ export async function startFlowPrint(value, deviceName, options = {}) {
     }
     const prepared = await prepareFlowSlice(value, deviceName, dependencies);
     if (prepared.selection.minimumPrintTime && prepared.verification.printTime < prepared.selection.minimumPrintTime) throw flowError('FAVORITE_PRINT_TOO_SHORT', 'El laminado adaptado dura menos de 20 minutos. Se buscará otro diseño sin enviar esta impresión.');
-    if (prepared.selection.make && !(prepared.verification.printTime > 900 && prepared.verification.printTime < 5400)) throw flowError('MAKE_DURATION_OUT_OF_RANGE', 'El laminado de Make debe durar más de 15 y menos de 90 minutos. No se envió ninguna impresión.');
+    if (prepared.selection.make && !(prepared.verification.printTime > 900 && prepared.verification.printTime < 5400)) throw Object.assign(flowError('MAKE_DURATION_OUT_OF_RANGE', 'El laminado de Make debe durar más de 15 y menos de 90 minutos. No se envió ninguna impresión.'), {
+      technical: { profileId: prepared.selection.profileId, plateIndex: prepared.selection.plateIndex, printTime: prepared.verification.printTime, noPrintSubmitted: true }
+    });
     const before = await read(post, '/api/rest/print/cluster/ctl/queryPrintTask', { deviceName });
     if ([1, 5].includes(Number(before.printInfo?.printState))) throw flowError('FINISH_PRINT_ALREADY_ACTIVE', 'Ya hay una impresión activa. No se envió otro trabajo.');
     const rewardBefore = await progress('Finish a Print');

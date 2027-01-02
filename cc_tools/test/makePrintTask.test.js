@@ -5,6 +5,10 @@ import { defaultFavoriteSelection } from '../src/favoritePrintCatalog.js';
 import { activateFinishPrintProfile, normalizeFinishPrintProfiles, syncActiveFinishPrintProfile } from '../src/finishPrintProfiles.js';
 import { applyStartedVirtualPrint, manualVirtualPrintConfig } from '../src/finishPrintTask.js';
 import { estimatedFinishPrintDurationMinutes } from '../src/finishPrintSchedule.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createMakeHistory } from '../src/makeHistory.js';
 
 const authors = [{ userId: '10', name: 'Author A' }, { userId: '20', name: 'Author B' }];
 const rows = [['10', 1000], ['10', 3000], ['20', 1100], ['20', 3300]].map(([authorUserId, printTime], i) => ({
@@ -40,6 +44,29 @@ function fixture() {
   };
   return { options, starts, attempts, rated, calls, history, generalCalls };
 }
+
+test('Make resumes after four ruled-out slices without reslicing them or reserving them as printed',async t=>{
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'cc-make-resume-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const f=fixture(),execute=f.options.execute;
+  const candidates=Array.from({length:6},(_,i)=>({...rows[0],modelGroupId:(i+10).toString(16).padStart(24,'b'),profileId:(i+10).toString(16).padStart(24,'a'),printTime:1000+i*100}));
+  f.options.catalog=async()=>({rows:candidates,authors:[authors[0]]});f.options.history=createMakeHistory(directory);
+  const ruledOut=[];
+  f.options.execute=async selection=>{ruledOut.push(selection.modelGroupId);throw Object.assign(Error('Duration'),{code:'MAKE_DURATION_OUT_OF_RANGE'});};
+  await assert.rejects(startMakePrint(task(),f.options),error=>error.code==='MAKE_PREPARATION_LIMIT'&&error.actionExecuted===false&&error.technical.limit===4);
+  assert.equal(ruledOut.length,4);
+  const saved=await f.options.history.read('42');assert.equal(Object.keys(saved.preparations).length,4);assert.deepEqual(saved.designs,{});
+  f.options.history=createMakeHistory(directory);
+  f.options.execute=async(selection,device,options)=>{assert.ok(!ruledOut.includes(selection.modelGroupId));return execute(selection,device,options);};
+  assert.equal((await startMakePrint(task(),f.options)).success,true);assert.equal(f.starts.length,1);
+});
+
+test('partial public catalogs are retained on their current page rather than treated as exhausted',async()=>{
+  const f=fixture();f.options.catalog=async()=>({rows:[],authors:[]});
+  f.options.generalCatalog=async()=>({rows:[],authors:[],nextPage:2,deferredDesigns:[{modelGroupId:'a'.repeat(24),api:{reason:'NETWORK_ERROR'}}]});
+  await assert.rejects(startMakePrint(task(),f.options),error=>error.code==='MAKE_CATALOG_UNAVAILABLE'&&error.technical.page===1);
+  assert.equal((await f.history.read('42')).catalogPage,1);assert.equal(f.starts.length,0);
+});
 
 test('Make exhausts priority authors before other favorites even when the persisted queue starts with an ordinary author',async()=>{
   const f=fixture();

@@ -1,5 +1,7 @@
 import { withIsolatedBrowser } from './browserManager.js';
 import { readApiFavorite, scanApiFavorite } from './apiFavorites.js';
+import { apiPost } from './apiSession.js';
+import { readApiWithRetry } from './apiReadRetry.js';
 import { canonicalModelUrl, modelKeyFromUrl } from './modelIdentity.js';
 import { normalizeFavoriteProfiles, normalizeFavoriteAvatarUrl } from './favoriteProfiles.js';
 import { effectiveFavoriteProfiles } from './communityProfiles.js';
@@ -209,12 +211,23 @@ function latestDiscoveredAt(designs = [], fallback = '') {
 }
 
 export async function scanFavoriteProfile(profile, options = {}) {
-  const apiIdentity = await readApiFavorite({ userId: String(profile.userId) });
-  if (apiIdentity) {
-    const scan = await scanApiFavorite(apiIdentity);
-    if (scan) return scan;
+  let apiFailure;
+  const post = async (endpoint, body) => ({ ok: true, result: await readApiWithRetry(options.post || apiPost, endpoint, body, {
+    code: 'FAVORITE_PROFILE_INDEX_FAILED', message: 'No se pudo consultar el catálogo del autor por API. Se conserva el índice y se reintentará automáticamente.', sleep: options.sleep
+  }) });
+  try {
+    const apiIdentity = await readApiFavorite({ userId: String(profile.userId) }, post);
+    if (apiIdentity) {
+      const scan = await scanApiFavorite(apiIdentity, post);
+      if (scan) return scan;
+    }
+    apiFailure = Object.assign(new Error('El catálogo del autor no devolvió una identidad o un listado verificable.'), {
+      code: 'FAVORITE_PROFILE_INDEX_FAILED', technical: { stage: apiIdentity ? 'author-catalog-schema' : 'author-identity', profileUserId: String(profile.userId) }
+    });
+  } catch (error) {
+    apiFailure = error;
   }
-  if (profile.isCommunity) throw new Error('No se pudo consultar el catálogo comunitario por API. Se conserva el índice y se reintentará automáticamente.');
+  if (profile.isCommunity) throw apiFailure;
   return withIsolatedBrowser({}, async (context) => {
     const page = context.pages()[0] || await context.newPage();
     await page.goto(`${profile.profileUrl}/model`, { waitUntil: 'domcontentloaded' });
@@ -269,6 +282,9 @@ export async function scanFavoriteProfile(profile, options = {}) {
       await page.waitForTimeout(1200);
     }
     return { models: Array.from(found.values()), complete, identity };
+  }).catch(error => {
+    error.technical = { ...(error.technical && typeof error.technical === 'object' ? error.technical : {}), apiFailure: apiFailure?.technical };
+    throw error;
   });
 }
 

@@ -1,6 +1,7 @@
 import { apiPost } from './apiSession.js';
 import { apiProgress } from './apiRewards.js';
 import { readPrintLifecycle } from './printLifecycle.js';
+import { summarizeApiResponse } from './apiDiagnostics.js';
 import {
   printIntentsDirectory, readPrintIntent, writePrintIntent, removePrintIntent,
   withPrintIntentLock, recoverUncertainPrint, recoveredPrintResult, printIntentError
@@ -49,13 +50,18 @@ async function startLockedApiPrint(payload, { validateCheck, validateTask, parse
   if (!submitted.ok) {
     if (submitted.reason === 'API_ERROR' && submitted.code !== undefined && Number(submitted.code) !== 0) {
       await removePrintIntent(payload.deviceName, directory);
-      throw error('FINISH_PRINT_TASK_REJECTED', `Creality Cloud rechazó el envío (${submitted.code}).`);
+      throw Object.assign(error('FINISH_PRINT_TASK_REJECTED', `Creality Cloud rechazó el envío (${submitted.code}).`), {
+        technical: { stage: 'print-submission', api: summarizeApiResponse(submitted, '/api/rest/print/cluster/addSingleTask'),
+          deviceName: payload.deviceName, gcodeId: payload.gcodeId, submissionRejected: true }
+      });
     }
     throw printIntentError('submission-response-unconfirmed', 'No se confirmó el envío por API. No se repetirá mediante el navegador; revisa el Banco de trabajo.', { deviceName: payload.deviceName, reason: submitted.reason || 'unknown', responseCode: submitted.code ?? null });
   }
   if (submitted.result?.errCode !== undefined && Number.isFinite(Number(submitted.result.errCode)) && Number(submitted.result.errCode) !== 0) {
     await removePrintIntent(payload.deviceName, directory);
-    throw error('FINISH_PRINT_TASK_REJECTED', `Creality Cloud rechazó el trabajo (${submitted.result.errCode}). No se creó una impresión confirmada.`);
+    throw Object.assign(error('FINISH_PRINT_TASK_REJECTED', `Creality Cloud rechazó el trabajo (${submitted.result.errCode}). No se creó una impresión confirmada.`), {
+      technical: { stage: 'print-task-result', api: summarizeApiResponse(submitted, '/api/rest/print/cluster/addSingleTask'), taskErrorCode: Number(submitted.result.errCode) }
+    });
   }
   let accepted;
   try {

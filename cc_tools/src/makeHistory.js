@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 import { flowError } from './flowSlicerSelection.js';
 
 let queue = Promise.resolve();
+export function makePreparationKey(row, deviceName) {
+  return JSON.stringify([String(deviceName), row.modelGroupId, row.profileId, Number(row.plateIndex), Number(row.layerHeight || 0.16), row.color || '#FFFFFF', Number(row.printTime), row.updatedAt || '']);
+}
 export function createMakeHistory(directory = process.env.CCTOOLS_DATA_DIR || path.resolve('data')) {
   const file = path.join(directory, 'make-history.json');
   const account = value => {
@@ -60,6 +63,14 @@ export function createMakeHistory(directory = process.env.CCTOOLS_DATA_DIR || pa
     },
     setCatalogPage(userId, page) {
       return mutate(userId, saved => { saved.catalogPage = Math.max(1, Math.floor(Number(page) || 1)); });
+    },
+    rememberPreparation(userId, row, deviceName, code) {
+      return mutate(userId, saved => {
+        const now = Date.now();
+        saved.preparations = Object.fromEntries(Object.entries(saved.preparations || {})
+          .filter(([, value]) => Number(value?.expiresAt) > now).slice(-499));
+        saved.preparations[makePreparationKey(row, deviceName)] = { code, expiresAt: now + 6 * 60 * 60 * 1000 };
+      });
     }
   };
 }

@@ -5138,6 +5138,9 @@ textarea {
   .topbar .creality-user-avatar svg { width: 14px; height: 14px; }
   .topbar .creality-session-indicator { width: 8px; height: 8px; }
 }
+.finish-printer-relink { border-left: 3px solid #e6a52b; padding: 10px 12px; background: #e6a52b12; margin-bottom: 12px; }
+.finish-printer-relink p { font-size: .85rem; margin: 0 0 10px; }
+.finish-printer-relink select { max-width: 100%; margin-bottom: 8px; }
 @media (max-width: 360px) {
   .topbar .brand > span { display: none; }
 }

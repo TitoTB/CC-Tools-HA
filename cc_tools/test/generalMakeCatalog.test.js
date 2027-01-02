@@ -23,6 +23,30 @@ test('general Make catalog uses read-only paginated discovery and verifies compa
   assert.equal((await validateGeneralMakePrint(result.rows[0], 'virtual', { ...f, ownUserId: '42' })).modelGroupId, groupId);
   assert.ok(f.calls.every(c => !/generalSlice|createConvenientPrint|postComment/.test(c.endpoint)));
 });
+test('one rejected model preserves other valid candidates and the exact API diagnostic',async()=>{
+  const f=fixture(),other='c'.repeat(24);
+  const post=async(endpoint,body)=>{
+    if(endpoint.endsWith('listTrend'))return {ok:true,result:{list:[{model:{id:other,userId:99}},{model:{id:groupId,userId:99}}]}};
+    if(endpoint.endsWith('modelGroupDetail')&&body.id===other)return {ok:false,reason:'API_ERROR',code:1,diagnostic:{httpStatus:200,serverMessage:'Invalid Parameter',requestId:'request-1'}};
+    return f.post(endpoint,body);
+  };
+  const result=await readGeneralMakeCatalog('virtual',{post,ownUserId:'42',page:4});
+  assert.equal(result.rows.length,1);assert.equal(result.rows[0].modelGroupId,groupId);
+  assert.equal(result.deferredDesigns[0].api.endpoint,'/api/cxy/v3/model/modelGroupDetail');
+  assert.equal(result.deferredDesigns[0].api.requestId,'request-1');assert.equal(result.deferredDesigns[0].api.responseCode,1);
+});
+
+test('one unavailable 3MF profile does not discard another compatible profile of the same model',async()=>{
+  const f=fixture(),bad='c'.repeat(24);
+  const post=async(endpoint,body)=>{
+    if(endpoint.endsWith('modelGroupDetail')){const result=await f.post(endpoint,body);result.result.groupItem.model3mfList.unshift({id:bad});return result;}
+    if(endpoint.endsWith('3mfDetail')&&body.id===bad)return {ok:false,reason:'API_ERROR',code:1};
+    return f.post(endpoint,body);
+  };
+  const result=await readGeneralMakeCatalog('virtual',{post,ownUserId:'42'});
+  assert.equal(result.rows.length,1);assert.equal(result.deferredDesigns[0].profileId,bad);
+});
+
 test('already-used designs and own designs never reach preparation', async () => {
   for (const options of [{ excluded: new Set([groupId]), ownUserId: '42' }, { ownUserId: '99' }]) {
     const f = fixture(); const result = await readGeneralMakeCatalog('virtual', { ...f, ...options });
